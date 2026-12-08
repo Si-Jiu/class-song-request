@@ -1,0 +1,40 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: class-jukebox-backend
+    restart: unless-stopped
+    environment:
+      DATA_DIR: /data
+      DOWNLOAD_DIR: /downloads
+      COOKIES_FILE: /cookies/cookies.txt
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin123}
+      ADMIN_SECRET_KEY: ${ADMIN_SECRET_KEY:-}
+      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-604800}
+      MAX_CONCURRENT_DOWNLOADS: ${MAX_CONCURRENT_DOWNLOADS:-2}
+      MAX_FILESIZE_MB: ${MAX_FILESIZE_MB:-150}
+      RATE_LIMIT_PER_10MIN: ${RATE_LIMIT_PER_10MIN:-15}
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - ./downloads:/downloads
+      - ./data:/data
+      - ./cookies:/cookies:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: class-jukebox-frontend
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy

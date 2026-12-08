@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="mdui-theme-auto">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="班级点歌台 — 提交喜欢的歌曲链接，经班级 IT 管理员审核后自动下载到班级曲库。" />
+    <title>班级点歌台</title>
+  </head>
+  <body>
+    <mdui-layout full-height id="app-layout">
+      <!-- Top App Bar -->
+      <mdui-top-app-bar scroll-behavior="elevate" id="top-app-bar">
+        <div class="brand-lockup" id="brand-home" role="button" tabindex="0" aria-label="返回点歌台">
+          <div class="brand-emblem">
+            <mdui-icon name="music_note"></mdui-icon>
+          </div>
+          <mdui-top-app-bar-title id="app-title">班级点歌台</mdui-top-app-bar-title>
+        </div>
+
+        <div class="top-spacer"></div>
+
+        <div class="live-status" id="live-status" title="实时连接状态">
+          <span class="live-dot" id="live-dot"></span>
+          <span class="live-label" id="live-label">实时同步</span>
+        </div>
+
+        <mdui-dropdown placement="bottom-end">
+          <mdui-button-icon
+            slot="trigger"
+            id="color-scheme-btn"
+            icon="palette--outlined"
+            title="Material You 动态配色"
+            aria-label="动态配色"
+          ></mdui-button-icon>
+          <mdui-menu id="color-scheme-menu" selects="single" value="#006874">
+            <mdui-menu-item value="#006874">
+              <span class="swatch-dot" style="background:#006874" slot="icon"></span>
+              深海青（默认）
+            </mdui-menu-item>
+            <mdui-menu-item value="#0061A4">
+              <span class="swatch-dot" style="background:#0061A4" slot="icon"></span>
+              晴空蓝
+            </mdui-menu-item>
+            <mdui-menu-item value="#386A20">
+              <span class="swatch-dot" style="background:#386A20" slot="icon"></span>
+              森林绿
+            </mdui-menu-item>
+            <mdui-menu-item value="#984716">
+              <span class="swatch-dot" style="background:#984716" slot="icon"></span>
+              暖陶橙
+            </mdui-menu-item>
+          </mdui-menu>
+        </mdui-dropdown>
+
+        <mdui-dropdown placement="bottom-end">
+          <mdui-button-icon
+            slot="trigger"
+            id="theme-toggle-btn"
+            icon="brightness_auto--outlined"
+            title="切换明暗主题"
+            aria-label="切换主题"
+          ></mdui-button-icon>
+          <mdui-menu id="theme-mode-menu" selects="single" value="auto">
+            <mdui-menu-item value="auto" icon="brightness_auto--outlined">跟随系统</mdui-menu-item>
+            <mdui-menu-item value="light" icon="light_mode--outlined">浅色模式</mdui-menu-item>
+            <mdui-menu-item value="dark" icon="dark_mode--outlined">深色模式</mdui-menu-item>
+          </mdui-menu>
+        </mdui-dropdown>
+
+        <mdui-button variant="tonal" icon="admin_panel_settings--outlined" id="top-admin-btn" class="top-admin-btn">
+          管理后台
+        </mdui-button>
+      </mdui-top-app-bar>
+
+      <!-- Desktop / Tablet Navigation Rail -->
+      <mdui-navigation-rail divider id="nav-rail" value="request">
+        <mdui-fab slot="top" icon="add" id="rail-quick-add" title="快速点歌"></mdui-fab>
+        <mdui-navigation-rail-item value="request" icon="music_note--outlined" active-icon="music_note">
+          点歌台
+        </mdui-navigation-rail-item>
+        <mdui-navigation-rail-item value="queue" icon="queue_music--outlined" active-icon="queue_music">
+          点歌单
+        </mdui-navigation-rail-item>
+        <mdui-navigation-rail-item value="library" icon="library_music--outlined" active-icon="library_music">
+          已下载
+        </mdui-navigation-rail-item>
+        <mdui-navigation-rail-item value="admin" icon="admin_panel_settings--outlined" active-icon="admin_panel_settings">
+          <mdui-badge slot="badge" id="rail-pending-badge" class="hidden"></mdui-badge>
+          审核管理
+        </mdui-navigation-rail-item>
+      </mdui-navigation-rail>
+
+      <!-- Mobile Bottom Navigation Bar -->
+      <mdui-navigation-bar id="nav-bar" value="request" label-visibility="labeled">
+        <mdui-navigation-bar-item value="request" icon="music_note--outlined" active-icon="music_note">
+          点歌台
+        </mdui-navigation-bar-item>
+        <mdui-navigation-bar-item value="queue" icon="queue_music--outlined" active-icon="queue_music">
+          点歌单
+        </mdui-navigation-bar-item>
+        <mdui-navigation-bar-item value="library" icon="library_music--outlined" active-icon="library_music">
+          已下载
+        </mdui-navigation-bar-item>
+        <mdui-navigation-bar-item value="admin" icon="admin_panel_settings--outlined" active-icon="admin_panel_settings">
+          <mdui-badge slot="badge" id="bar-pending-badge" class="hidden"></mdui-badge>
+          审核管理
+        </mdui-navigation-bar-item>
+      </mdui-navigation-bar>
+
+      <!-- Main Scrollable Content -->
+      <mdui-layout-main id="layout-main">
+        <div class="main-scroll-area" id="main-scroll-area">
+          <main class="page-container" id="view-container"></main>
+        </div>
+
+        <!-- Persistent Mini Audio Player -->
+        <aside class="mini-player hidden" id="mini-player" aria-label="试听播放器">
+          <audio id="audio-element" preload="metadata"></audio>
+          <div class="mini-player-inner">
+            <img id="player-cover" class="player-cover" src="" alt="封面" referrerpolicy="no-referrer" />
+            <div class="player-meta">
+              <div class="player-title" id="player-title">-</div>
+              <div class="player-subtitle" id="player-subtitle">-</div>
+            </div>
+            <div class="player-controls">
+              <mdui-button-icon id="player-play-btn" icon="play_arrow" aria-label="播放或暂停"></mdui-button-icon>
+              <span class="player-time" id="player-time">0:00 / 0:00</span>
+              <mdui-slider id="player-seek" min="0" max="100" value="0" nolabel class="player-seek"></mdui-slider>
+              <mdui-button-icon id="player-dl-btn" icon="download" title="下载文件" aria-label="下载音频"></mdui-button-icon>
+              <mdui-button-icon id="player-close-btn" icon="close" title="关闭播放器" aria-label="关闭播放器"></mdui-button-icon>
+            </div>
+          </div>
+        </aside>
+      </mdui-layout-main>
+    </mdui-layout>
+
+    <!-- Reject Dialog -->
+    <mdui-dialog id="reject-dialog" close-on-esc close-on-overlay-click headline="拒绝点歌请求">
+      <div class="dialog-body-stack">
+        <p class="dialog-subtext" id="reject-song-label"></p>
+        <div class="quick-reasons" id="reject-quick-reasons">
+          <mdui-chip variant="suggestion" data-reason="时长过长，超出课间播放限制">时长过长</mdui-chip>
+          <mdui-chip variant="suggestion" data-reason="曲库已有相同或相似曲目">曲库已有重复</mdui-chip>
+          <mdui-chip variant="suggestion" data-reason="链接无法解析或需要付费会员">链接无法解析</mdui-chip>
+          <mdui-chip variant="suggestion" data-reason="内容不太适合在教室播放">不太适合教室播放</mdui-chip>
+        </div>
+        <mdui-text-field
+          id="reject-reason-input"
+          variant="outlined"
+          label="拒绝理由（将展示给点歌同学）"
+          placeholder="请输入或点击上方常用理由"
+          maxlength="200"
+          counter
+          rows="2"
+        ></mdui-text-field>
+      </div>
+      <mdui-button slot="action" variant="text" id="reject-cancel-btn">取消</mdui-button>
+      <mdui-button slot="action" variant="filled" id="reject-confirm-btn">确认拒绝</mdui-button>
+    </mdui-dialog>
+
+    <!-- Video Preview Dialog (for MP4) -->
+    <mdui-dialog id="video-dialog" close-on-esc close-on-overlay-click headline="视频试听">
+      <div class="dialog-body-stack">
+        <video id="video-element" controls preload="metadata" class="video-preview-player"></video>
+      </div>
+      <mdui-button slot="action" variant="text" id="video-close-btn">关闭</mdui-button>
+      <mdui-button slot="action" variant="tonal" icon="download" id="video-dl-btn">下载 MP4</mdui-button>
+    </mdui-dialog>
+
+    <!-- Error Detail Dialog -->
+    <mdui-dialog id="error-dialog" close-on-esc close-on-overlay-click headline="下载错误详情">
+      <pre id="error-dialog-content" class="error-pre"></pre>
+      <mdui-button slot="action" variant="filled" id="error-close-btn">知道了</mdui-button>
+    </mdui-dialog>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

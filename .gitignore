@@ -1,0 +1,21 @@
+# Environment files
+.env
+
+# Runtime persistent volumes (keep .gitkeep)
+data/*
+!data/.gitkeep
+downloads/*
+!downloads/.gitkeep
+cookies/*
+!cookies/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+.DS_Store

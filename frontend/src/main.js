@@ -1,0 +1,423 @@
+import '@fontsource/roboto/400.css';
+import '@fontsource/roboto/500.css';
+import '@fontsource/roboto/700.css';
+import 'material-icons/iconfont/filled.css';
+import 'material-icons/iconfont/outlined.css';
+import 'mdui/mdui.css';
+import 'mdui';
+import './styles/main.css';
+
+import { snackbar } from 'mdui/functions/snackbar.js';
+import {
+  connectEventStream,
+  loadInitialData,
+  rejectSongApi,
+} from './api.js';
+import { state, subscribe } from './state.js';
+import { applySeedColor, applyThemeMode, initTheme } from './theme.js';
+import { FALLBACK_COVER, formatDuration, statusMeta } from './utils.js';
+import { mountAdminView, renderAdminActiveSubTab, renderAdminSummary } from './views/adminView.js';
+import { mountLibraryView, renderLibraryList } from './views/libraryView.js';
+import { mountQueueView, renderQueueList } from './views/queueView.js';
+import { mountRequestView, renderRequestRecentList } from './views/requestView.js';
+
+const viewContainer = document.getElementById('view-container');
+const navRail = document.getElementById('nav-rail');
+const navBar = document.getElementById('nav-bar');
+const railQuickAdd = document.getElementById('rail-quick-add');
+const brandHome = document.getElementById('brand-home');
+const appTitle = document.getElementById('app-title');
+const topAdminBtn = document.getElementById('top-admin-btn');
+const liveDot = document.getElementById('live-dot');
+const liveLabel = document.getElementById('live-label');
+const railPendingBadge = document.getElementById('rail-pending-badge');
+const barPendingBadge = document.getElementById('bar-pending-badge');
+const colorSchemeMenu = document.getElementById('color-scheme-menu');
+const themeModeMenu = document.getElementById('theme-mode-menu');
+const themeToggleBtn = document.getElementById('theme-toggle-btn');
+
+// Mini Player elements
+const miniPlayer = document.getElementById('mini-player');
+const audioEl = document.getElementById('audio-element');
+const playerCover = document.getElementById('player-cover');
+const playerTitle = document.getElementById('player-title');
+const playerSubtitle = document.getElementById('player-subtitle');
+const playerPlayBtn = document.getElementById('player-play-btn');
+const playerTime = document.getElementById('player-time');
+const playerSeek = document.getElementById('player-seek');
+const playerDlBtn = document.getElementById('player-dl-btn');
+const playerCloseBtn = document.getElementById('player-close-btn');
+
+// Dialog elements
+const rejectDialog = document.getElementById('reject-dialog');
+const rejectSongLabel = document.getElementById('reject-song-label');
+const rejectReasonInput = document.getElementById('reject-reason-input');
+const rejectQuickReasons = document.getElementById('reject-quick-reasons');
+const rejectCancelBtn = document.getElementById('reject-cancel-btn');
+const rejectConfirmBtn = document.getElementById('reject-confirm-btn');
+
+const videoDialog = document.getElementById('video-dialog');
+const videoEl = document.getElementById('video-element');
+const videoCloseBtn = document.getElementById('video-close-btn');
+const videoDlBtn = document.getElementById('video-dl-btn');
+
+const errorDialog = document.getElementById('error-dialog');
+const errorDialogContent = document.getElementById('error-dialog-content');
+const errorCloseBtn = document.getElementById('error-close-btn');
+
+let rejectingSongId = null;
+let seekingDrag = false;
+
+// Theme Setup
+const { activeColor, activeMode } = initTheme();
+colorSchemeMenu.value = activeColor;
+themeModeMenu.value = activeMode;
+syncThemeButtonIcon(activeMode);
+
+function syncThemeButtonIcon(mode) {
+  if (mode === 'light') {
+    themeToggleBtn.icon = 'light_mode--outlined';
+  } else if (mode === 'dark') {
+    themeToggleBtn.icon = 'dark_mode--outlined';
+  } else {
+    themeToggleBtn.icon = 'brightness_auto--outlined';
+  }
+}
+
+colorSchemeMenu.addEventListener('change', () => {
+  if (!colorSchemeMenu.value) return;
+  const chosen = applySeedColor(colorSchemeMenu.value);
+  colorSchemeMenu.value = chosen;
+});
+
+themeModeMenu.addEventListener('change', () => {
+  if (!themeModeMenu.value) return;
+  const mode = applyThemeMode(themeModeMenu.value);
+  themeModeMenu.value = mode;
+  syncThemeButtonIcon(mode);
+});
+
+// Media Playback (Audio Mini Player & Video Dialog)
+function openPlaySong(song) {
+  if (!song || song.status !== 'completed') return;
+  const src = `/api/songs/${song.id}/file`;
+  const dlHref = `/api/songs/${song.id}/file?download=1`;
+
+  if ((song.format || '').toLowerCase() === 'mp4') {
+    audioEl.pause();
+    miniPlayer.classList.add('hidden');
+    videoDialog.headline = song.title || '视频试听';
+    videoEl.src = src;
+    videoDlBtn.href = dlHref;
+    videoDialog.open = true;
+    videoEl.play().catch(() => {});
+    return;
+  }
+
+  state.playerSong = song;
+  playerCover.src = song.thumbnail || FALLBACK_COVER;
+  playerCover.onerror = () => {
+    if (playerCover.src !== FALLBACK_COVER) playerCover.src = FALLBACK_COVER;
+  };
+  playerTitle.textContent = song.title || '未知曲目';
+  playerSubtitle.textContent = [song.artist, `${song.requester} 点播`].filter(Boolean).join(' · ');
+  playerDlBtn.href = dlHref;
+  miniPlayer.classList.remove('hidden');
+
+  if (!audioEl.src.endsWith(src)) {
+    audioEl.src = src;
+  }
+  audioEl.play().catch(() => {
+    snackbar({ message: '浏览器拦截了自动播放，请点击播放按钮', placement: 'top' });
+  });
+}
+
+playerPlayBtn.addEventListener('click', () => {
+  if (!audioEl.src) return;
+  if (audioEl.paused) {
+    audioEl.play().catch(() => {});
+  } else {
+    audioEl.pause();
+  }
+});
+
+audioEl.addEventListener('play', () => {
+  playerPlayBtn.icon = 'pause';
+});
+
+audioEl.addEventListener('pause', () => {
+  playerPlayBtn.icon = 'play_arrow';
+});
+
+audioEl.addEventListener('ended', () => {
+  playerPlayBtn.icon = 'play_arrow';
+});
+
+audioEl.addEventListener('timeupdate', () => {
+  const cur = audioEl.currentTime || 0;
+  const dur = Number.isFinite(audioEl.duration) ? audioEl.duration : 0;
+  playerTime.textContent = `${formatDuration(cur) || '0:00'} / ${formatDuration(dur) || '0:00'}`;
+  if (!seekingDrag && dur > 0) {
+    playerSeek.value = Math.round((cur / dur) * 100);
+  }
+});
+
+playerSeek.addEventListener('input', () => {
+  seekingDrag = true;
+});
+
+playerSeek.addEventListener('change', () => {
+  const dur = Number.isFinite(audioEl.duration) ? audioEl.duration : 0;
+  if (dur > 0) {
+    audioEl.currentTime = (Number(playerSeek.value || 0) / 100) * dur;
+  }
+  seekingDrag = false;
+});
+
+playerCloseBtn.addEventListener('click', () => {
+  audioEl.pause();
+  audioEl.removeAttribute('src');
+  audioEl.load();
+  miniPlayer.classList.add('hidden');
+  state.playerSong = null;
+});
+
+videoCloseBtn.addEventListener('click', () => {
+  videoDialog.open = false;
+});
+
+videoDialog.addEventListener('closed', () => {
+  videoEl.pause();
+  videoEl.removeAttribute('src');
+  videoEl.load();
+});
+
+// Reject Dialog Handlers
+function openRejectDialog(song) {
+  rejectingSongId = song.id;
+  rejectSongLabel.textContent = `曲目：《${song.title}》（${song.requester} 点播）`;
+  rejectReasonInput.value = '';
+  rejectDialog.open = true;
+}
+
+rejectQuickReasons.querySelectorAll('mdui-chip').forEach((chip) => {
+  chip.addEventListener('click', () => {
+    rejectReasonInput.value = chip.dataset.reason || chip.textContent.trim();
+  });
+});
+
+rejectCancelBtn.addEventListener('click', () => {
+  rejectDialog.open = false;
+});
+
+rejectConfirmBtn.addEventListener('click', async () => {
+  if (!rejectingSongId) return;
+  const reason = (rejectReasonInput.value || '').trim();
+  rejectConfirmBtn.loading = true;
+  rejectConfirmBtn.disabled = true;
+  try {
+    await rejectSongApi(rejectingSongId, reason);
+    rejectDialog.open = false;
+    snackbar({ message: '已拒绝该点歌请求', placement: 'top' });
+  } catch (err) {
+    snackbar({ message: err.message || '操作失败', placement: 'top' });
+  } finally {
+    rejectConfirmBtn.loading = false;
+    rejectConfirmBtn.disabled = false;
+  }
+});
+
+// Error Dialog Handlers
+function openErrorDialog(song) {
+  errorDialog.headline = `下载异常：${song.title}`;
+  errorDialogContent.textContent = song.error_message || '未知错误';
+  errorDialog.open = true;
+}
+
+errorCloseBtn.addEventListener('click', () => {
+  errorDialog.open = false;
+});
+
+// Navigation & View Mounting
+const viewCallbacks = {
+  onNavigate: navigateTo,
+  onPlaySong: openPlaySong,
+  onOpenRejectDialog: openRejectDialog,
+  onOpenErrorDialog: openErrorDialog,
+};
+
+function renderActiveView() {
+  if (state.activeTab === 'request') {
+    mountRequestView(viewContainer, viewCallbacks);
+  } else if (state.activeTab === 'queue') {
+    mountQueueView(viewContainer, viewCallbacks);
+  } else if (state.activeTab === 'library') {
+    mountLibraryView(viewContainer, viewCallbacks);
+  } else {
+    mountAdminView(viewContainer, viewCallbacks);
+  }
+}
+
+function navigateTo(tab) {
+  const valid = ['request', 'queue', 'library', 'admin'].includes(tab) ? tab : 'request';
+  state.activeTab = valid;
+  navRail.value = valid;
+  navBar.value = valid;
+  if (window.location.hash !== `#${valid}`) {
+    history.replaceState(null, '', `#${valid}`);
+  }
+  renderActiveView();
+}
+
+navRail.addEventListener('change', () => {
+  if (navRail.value && navRail.value !== state.activeTab) {
+    navigateTo(navRail.value);
+  }
+});
+
+navBar.addEventListener('change', () => {
+  if (navBar.value && navBar.value !== state.activeTab) {
+    navigateTo(navBar.value);
+  }
+});
+
+railQuickAdd.addEventListener('click', () => {
+  navigateTo('request');
+  setTimeout(() => {
+    document.getElementById('req-url')?.focus();
+  }, 50);
+});
+
+brandHome.addEventListener('click', () => navigateTo('request'));
+brandHome.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    navigateTo('request');
+  }
+});
+
+topAdminBtn.addEventListener('click', () => navigateTo('admin'));
+
+// Header & Badge Sync
+function syncChrome() {
+  const className = state.settings.class_name || '班级点歌台';
+  appTitle.textContent = className;
+  document.title = className;
+
+  topAdminBtn.textContent = state.isAdmin ? '后台已登录' : '管理后台';
+  topAdminBtn.variant = state.isAdmin ? 'filled' : 'tonal';
+
+  const pendingCount = Number(state.counts.pending || 0);
+  [railPendingBadge, barPendingBadge].forEach((badge) => {
+    if (pendingCount > 0) {
+      badge.textContent = pendingCount > 99 ? '99+' : String(pendingCount);
+      badge.classList.remove('hidden');
+    } else {
+      badge.textContent = '';
+      badge.classList.add('hidden');
+    }
+  });
+
+  liveDot.classList.remove('connected', 'reconnecting');
+  if (state.sseStatus === 'connected') {
+    liveDot.classList.add('connected');
+    liveLabel.textContent = '实时同步';
+  } else if (state.sseStatus === 'reconnecting') {
+    liveDot.classList.add('reconnecting');
+    liveLabel.textContent = '重连中...';
+  } else {
+    liveLabel.textContent = '连接中...';
+  }
+}
+
+function patchProgressInPlace(payload) {
+  const song = state.songs.find((s) => s.id === payload.id);
+  const meta = statusMeta(song || payload);
+
+  document.querySelectorAll(`[data-song-progress="${payload.id}"]`).forEach((el) => {
+    el.setAttribute('max', '100');
+    el.value = Number(payload.progress || 0);
+  });
+  document.querySelectorAll(`[data-song-progress-text="${payload.id}"]`).forEach((el) => {
+    el.textContent = payload.progress_text || '正在下载...';
+  });
+  document.querySelectorAll(`[data-song-status-pill="${payload.id}"]`).forEach((pill) => {
+    pill.className = `status-pill ${meta.cssClass}`;
+    const icon = pill.querySelector('mdui-icon');
+    const span = pill.querySelector('span');
+    if (icon) icon.name = meta.icon;
+    if (span) span.textContent = meta.label;
+  });
+}
+
+subscribe((eventReason) => {
+  syncChrome();
+
+  if (typeof eventReason === 'object' && eventReason?.type === 'progress') {
+    patchProgressInPlace(eventReason.payload);
+    return;
+  }
+
+  if (eventReason === 'sse') {
+    return;
+  }
+
+  if (eventReason === 'init' || eventReason === 'auth') {
+    renderActiveView();
+    return;
+  }
+
+  if (eventReason === 'songs') {
+    if (state.activeTab === 'request') {
+      renderRequestRecentList(viewContainer);
+    } else if (state.activeTab === 'queue') {
+      renderQueueList(viewContainer, viewCallbacks);
+    } else if (state.activeTab === 'library') {
+      renderLibraryList(viewContainer, viewCallbacks);
+    } else if (state.activeTab === 'admin') {
+      if (state.adminTab === 'settings') {
+        renderAdminSummary(viewContainer);
+      } else {
+        renderAdminActiveSubTab(viewContainer, viewCallbacks);
+      }
+    }
+    return;
+  }
+
+  if (eventReason === 'settings') {
+    if (state.activeTab === 'request') {
+      // Only refresh banners/hints if submissions paused toggled
+      const currentlyPaused = Boolean(viewContainer.querySelector('#submissions-paused-banner'));
+      if (currentlyPaused !== !state.settings.allow_submissions) {
+        mountRequestView(viewContainer, viewCallbacks);
+      } else {
+        renderRequestRecentList(viewContainer);
+      }
+    } else if (state.activeTab === 'queue') {
+      renderQueueList(viewContainer, viewCallbacks);
+    } else if (state.activeTab === 'library') {
+      renderLibraryList(viewContainer, viewCallbacks);
+    } else if (state.activeTab === 'admin' && state.adminTab === 'settings') {
+      renderAdminActiveSubTab(viewContainer, viewCallbacks);
+    }
+  }
+});
+
+// Boot App
+const initialHash = (window.location.hash || '').replace('#', '').trim();
+if (['request', 'queue', 'library', 'admin'].includes(initialHash)) {
+  state.activeTab = initialHash;
+  navRail.value = initialHash;
+  navBar.value = initialHash;
+}
+
+syncChrome();
+renderActiveView();
+
+loadInitialData()
+  .catch((err) => {
+    snackbar({ message: `初始化数据失败：${err.message}`, placement: 'top' });
+  })
+  .finally(() => {
+    connectEventStream();
+  });
