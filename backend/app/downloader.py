@@ -17,6 +17,44 @@ from .events import EventBus
 logger = logging.getLogger("class-jukebox.downloader")
 
 _IGNORED_TEMP_SUFFIXES = (".part", ".ytdl", ".temp", ".tmp", ".jpg", ".jpeg", ".webp", ".png", ".json", ".description")
+_BILIBILI_DOMAINS = (
+    "bilibili.com",
+    "b23.tv",
+    "bili2233.cn",
+    "acg.tv",
+    "bilibili.tv",
+    "biliintl.com",
+    "bilivideo.com",
+    "bilivideo.cn",
+)
+_BILIBILI_HTTP_CHUNK_SIZE = 10 * 1024 * 1024
+
+
+def _is_bilibili_url(url: str) -> bool:
+    """Return True if the URL host belongs to Bilibili or its video CDNs."""
+    try:
+        host = (urlsplit(url).hostname or "").strip().lower().rstrip(".")
+    except Exception:
+        return False
+    if not host:
+        return False
+    return any(host == domain or host.endswith(f".{domain}") for domain in _BILIBILI_DOMAINS)
+
+
+def _platform_download_opts(url: str, platform: str = "") -> dict[str, Any]:
+    """Return platform-specific yt-dlp downloader options.
+
+    Bilibili overseas CDNs reject un-ranged (HTTP 567) or open-ended
+    ``Range: bytes=0-`` (HTTP 403) requests; bounded chunks via
+    ``http_chunk_size`` elicit HTTP 206 Partial Content across CDN nodes.
+    """
+    if platform == "Bilibili" or _is_bilibili_url(url):
+        return {
+            "http_chunk_size": _BILIBILI_HTTP_CHUNK_SIZE,
+            "retries": 5,
+            "fragment_retries": 5,
+        }
+    return {}
 
 
 def sanitize_filename_part(name: str, max_len: int = 72) -> str:
@@ -355,6 +393,7 @@ class DownloadManager:
                 "progress_hooks": [progress_hook],
                 "postprocessor_hooks": [pp_hook],
                 **_cookie_opt(),
+                **_platform_download_opts(song["url"], song.get("platform") or ""),
             }
 
             if fmt == "mp3":

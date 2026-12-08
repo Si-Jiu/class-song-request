@@ -40,7 +40,7 @@ def detect_platform(host: str) -> str:
 
     mappings = [
         (("youtube.com", "youtu.be", "music.youtube.com"), "YouTube"),
-        (("bilibili.com", "b23.tv"), "Bilibili"),
+        (("bilibili.com", "b23.tv", "bili2233.cn", "acg.tv"), "Bilibili"),
         (("soundcloud.com", "snd.sc"), "SoundCloud"),
         (("music.163.com", "163cn.tv"), "网易云音乐"),
         (("y.qq.com", "qq.com"), "QQ音乐"),

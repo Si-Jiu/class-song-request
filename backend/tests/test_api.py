@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import functools
 import http.server
+import re
 import socketserver
 import subprocess
 import threading
@@ -12,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import config as cfg_module
+from app import downloader as downloader_module
 from app.main import create_app
 
 
@@ -271,6 +273,191 @@ def test_real_ytdlp_ffmpeg_download_end_to_end(
             del_res = client.delete(f"/api/admin/songs/{song_id}", params={"delete_file": "true"})
             assert del_res.status_code == 200
             assert not disk_file.exists()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_bilibili_platform_download_opts() -> None:
+    expected_chunk = 10 * 1024 * 1024
+    for url in (
+        "https://www.bilibili.com/video/BV1faak6AEzm/",
+        "https://m.bilibili.com/video/BV1faak6AEzm",
+        "https://b23.tv/abc123",
+        "https://bili2233.cn/xyz",
+    ):
+        assert downloader_module._is_bilibili_url(url) is True
+        opts = downloader_module._platform_download_opts(url)
+        assert opts["http_chunk_size"] == expected_chunk
+        assert opts["retries"] >= 5
+        assert opts["fragment_retries"] >= 5
+
+    opts_by_platform = downloader_module._platform_download_opts(
+        "https://example.com/media.mp4", platform="Bilibili"
+    )
+    assert opts_by_platform["http_chunk_size"] == expected_chunk
+
+    for non_bili in (
+        "https://youtu.be/dQw4w9WgXcQ",
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://example.com/song.mp3",
+    ):
+        assert downloader_module._is_bilibili_url(non_bili) is False
+        assert downloader_module._platform_download_opts(non_bili) == {}
+
+
+def test_bilibili_bounded_range_download_end_to_end(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_dir = tmp_path / "data"
+    download_dir = tmp_path / "downloads"
+    media_dir = tmp_path / "media"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    download_dir.mkdir(parents=True, exist_ok=True)
+    media_dir.mkdir(parents=True, exist_ok=True)
+
+    sample_mp4 = media_dir / "bili_clip.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=teal:s=320x240:d=2",
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(sample_mp4),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    payload_bytes = sample_mp4.read_bytes()
+    recorded_ranges: list[str] = []
+
+    class BoundedRangeHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args) -> None:  # noqa: A003
+            pass
+
+        def do_GET(self) -> None:  # noqa: N802
+            if self.path == "/video":
+                html = b'<html><body><video src="/cdn/bili_clip.mp4"></video></body></html>'
+                self.send_response(200, "OK")
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(html)))
+                self.end_headers()
+                self.wfile.write(html)
+                return
+
+            if self.path != "/cdn/bili_clip.mp4":
+                self.send_response(404, "Not Found")
+                self.end_headers()
+                return
+
+            range_header = self.headers.get("Range")
+            if not range_header:
+                self.send_response(567, "Unknown Status")
+                self.end_headers()
+                self.wfile.write(b"Restricted Access")
+                return
+
+            match = re.fullmatch(r"bytes=(\d+)-(\d*)", range_header.strip())
+            if not match or not match.group(2):
+                self.send_response(403, "Forbidden")
+                self.end_headers()
+                self.wfile.write(b"Access Denied")
+                return
+
+            recorded_ranges.append(range_header.strip())
+            start = int(match.group(1))
+            req_end = int(match.group(2))
+            total = len(payload_bytes)
+            end = min(req_end, total - 1)
+            if start >= total or start > end:
+                self.send_response(416, "Range Not Satisfiable")
+                self.send_header("Content-Range", f"bytes */{total}")
+                self.end_headers()
+                return
+
+            chunk = payload_bytes[start : end + 1]
+            self.send_response(206, "Partial Content")
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+            self.send_header("Content-Length", str(len(chunk)))
+            self.end_headers()
+            self.wfile.write(chunk)
+
+    httpd = socketserver.TCPServer(("127.0.0.1", 0), BoundedRangeHandler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("DOWNLOAD_DIR", str(download_dir))
+    monkeypatch.setenv("COOKIES_FILE", str(tmp_path / "cookies.txt"))
+    monkeypatch.setenv("ADMIN_PASSWORD", "e2e-admin-pass")
+    monkeypatch.setenv("ADMIN_SECRET_KEY", "e2e-secret-key-abcdef0123456789")
+    monkeypatch.setenv("ALLOW_PRIVATE_URLS", "true")
+
+    orig_is_bili = downloader_module._is_bilibili_url
+    monkeypatch.setattr(
+        downloader_module,
+        "_is_bilibili_url",
+        lambda url: url.startswith(f"http://127.0.0.1:{port}/") or orig_is_bili(url),
+    )
+
+    cfg_module.reload_config()
+    app = create_app()
+
+    try:
+        with TestClient(app) as client:
+            media_url = f"http://127.0.0.1:{port}/video"
+            sub = client.post(
+                "/api/songs",
+                json={
+                    "url": media_url,
+                    "title": "B站分段Range测试",
+                    "requester": "ITHelper",
+                },
+            )
+            assert sub.status_code == 201
+            song_id = sub.json()["song"]["id"]
+
+            login = client.post("/api/admin/login", json={"password": "e2e-admin-pass"})
+            assert login.status_code == 200
+
+            approve = client.post(
+                f"/api/admin/songs/{song_id}/approve",
+                json={"format": "mp3"},
+            )
+            assert approve.status_code == 200
+
+            final_song = None
+            deadline = time.monotonic() + 20.0
+            while time.monotonic() < deadline:
+                poll = client.get(f"/api/songs/{song_id}")
+                assert poll.status_code == 200
+                final_song = poll.json()["song"]
+                if final_song["status"] in {"completed", "failed"}:
+                    break
+                time.sleep(0.25)
+
+            assert final_song is not None
+            assert final_song["status"] == "completed", f"Download failed: {final_song}"
+            assert final_song["file_name"].endswith(".mp3")
+            assert final_song["file_size"] > 0
+            assert (download_dir / final_song["file_name"]).is_file()
+            assert recorded_ranges
+            assert all(re.fullmatch(r"bytes=\d+-\d+", r) for r in recorded_ranges)
     finally:
         httpd.shutdown()
         httpd.server_close()
