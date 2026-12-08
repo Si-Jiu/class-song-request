@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="mdui-theme-auto">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="班级纯播放器 — Material Design 3 沉浸式班级曲库媒体播放端。" />
+    <title>班级纯播放器</title>
+  </head>
+  <body>
+    <mdui-layout full-height id="player-layout">
+      <!-- Top App Bar -->
+      <mdui-top-app-bar scroll-behavior="elevate" id="player-top-bar">
+        <div class="brand-lockup" aria-label="班级纯播放器">
+          <div class="brand-emblem">
+            <mdui-icon name="headphones"></mdui-icon>
+          </div>
+          <mdui-top-app-bar-title id="player-app-title">班级纯播放器</mdui-top-app-bar-title>
+        </div>
+
+        <div class="top-spacer"></div>
+
+        <div class="live-status" id="player-live-status" title="实时曲库同步状态">
+          <span class="live-dot" id="player-live-dot"></span>
+          <span class="live-label" id="player-live-label">连接中...</span>
+        </div>
+
+        <mdui-dropdown placement="bottom-end">
+          <mdui-button-icon
+            slot="trigger"
+            id="player-color-btn"
+            icon="palette--outlined"
+            title="Material You 动态配色"
+            aria-label="动态配色"
+          ></mdui-button-icon>
+          <mdui-menu id="player-color-menu" selects="single" value="#006874">
+            <mdui-menu-item value="#006874">
+              <span class="swatch-dot" style="background:#006874" slot="icon"></span>
+              深海青（默认）
+            </mdui-menu-item>
+            <mdui-menu-item value="#0061A4">
+              <span class="swatch-dot" style="background:#0061A4" slot="icon"></span>
+              晴空蓝
+            </mdui-menu-item>
+            <mdui-menu-item value="#386A20">
+              <span class="swatch-dot" style="background:#386A20" slot="icon"></span>
+              森林绿
+            </mdui-menu-item>
+            <mdui-menu-item value="#984716">
+              <span class="swatch-dot" style="background:#984716" slot="icon"></span>
+              暖陶橙
+            </mdui-menu-item>
+            <mdui-menu-item value="#6750A4">
+              <span class="swatch-dot" style="background:#6750A4" slot="icon"></span>
+              暮光紫
+            </mdui-menu-item>
+          </mdui-menu>
+        </mdui-dropdown>
+
+        <mdui-dropdown placement="bottom-end">
+          <mdui-button-icon
+            slot="trigger"
+            id="player-theme-btn"
+            icon="brightness_auto--outlined"
+            title="切换明暗主题"
+            aria-label="切换主题"
+          ></mdui-button-icon>
+          <mdui-menu id="player-theme-menu" selects="single" value="auto">
+            <mdui-menu-item value="auto" icon="brightness_auto--outlined">跟随系统</mdui-menu-item>
+            <mdui-menu-item value="light" icon="light_mode--outlined">浅色模式</mdui-menu-item>
+            <mdui-menu-item value="dark" icon="dark_mode--outlined">深色模式</mdui-menu-item>
+          </mdui-menu>
+        </mdui-dropdown>
+
+        <mdui-tooltip content="快捷键说明">
+          <mdui-button-icon
+            id="shortcuts-btn"
+            icon="keyboard--outlined"
+            aria-label="快捷键说明"
+          ></mdui-button-icon>
+        </mdui-tooltip>
+
+        <mdui-tooltip id="fullscreen-tooltip" content="全屏显示 (F)">
+          <mdui-button-icon
+            id="fullscreen-btn"
+            icon="fullscreen"
+            aria-label="切换全屏"
+          ></mdui-button-icon>
+        </mdui-tooltip>
+
+        <mdui-tooltip id="playlist-toggle-tooltip" content="播放列表 (Q)">
+          <mdui-button-icon
+            id="playlist-toggle-btn"
+            variant="tonal"
+            icon="queue_music"
+            aria-label="展开或收起播放列表"
+          ></mdui-button-icon>
+        </mdui-tooltip>
+      </mdui-top-app-bar>
+
+      <!-- Adaptive Supporting Playlist Drawer -->
+      <mdui-navigation-drawer
+        id="playlist-drawer"
+        placement="right"
+        close-on-esc
+        close-on-overlay-click
+      >
+        <div class="playlist-drawer-inner">
+          <div class="playlist-header">
+            <h2 class="playlist-title">播放列表</h2>
+            <span id="playlist-count-pill" class="playlist-count-pill">0 首</span>
+            <div class="top-spacer"></div>
+            <mdui-dropdown placement="bottom-end">
+              <mdui-button-icon
+                slot="trigger"
+                id="playlist-sort-btn"
+                icon="sort"
+                title="排序方式"
+                aria-label="排序方式"
+              ></mdui-button-icon>
+              <mdui-menu id="playlist-sort-menu" selects="single" value="newest">
+                <mdui-menu-item value="newest" icon="schedule">最新入库</mdui-menu-item>
+                <mdui-menu-item value="oldest" icon="history">最早入库</mdui-menu-item>
+                <mdui-menu-item value="title" icon="sort_by_alpha">按曲名</mdui-menu-item>
+              </mdui-menu>
+            </mdui-dropdown>
+            <mdui-button-icon
+              id="playlist-close-btn"
+              class="playlist-mobile-close"
+              icon="close"
+              aria-label="关闭播放列表"
+            ></mdui-button-icon>
+          </div>
+
+          <div class="playlist-controls">
+            <mdui-text-field
+              id="playlist-search"
+              variant="outlined"
+              icon="search"
+              placeholder="搜索歌名、歌手或点歌人"
+              clearable
+            ></mdui-text-field>
+            <mdui-segmented-button-group
+              id="playlist-filter"
+              selects="single"
+              value="all"
+              full-width
+            >
+              <mdui-segmented-button value="all">全部</mdui-segmented-button>
+              <mdui-segmented-button value="audio">音频</mdui-segmented-button>
+              <mdui-segmented-button value="video">视频</mdui-segmented-button>
+            </mdui-segmented-button-group>
+          </div>
+
+          <mdui-divider></mdui-divider>
+
+          <div class="playlist-scroll">
+            <mdui-list id="playlist-list"></mdui-list>
+            <div id="playlist-empty" class="playlist-empty hidden">
+              <mdui-icon name="search_off"></mdui-icon>
+              <p id="playlist-empty-text">没有匹配的曲目</p>
+              <mdui-button id="playlist-clear-filter-btn" variant="tonal" icon="filter_alt_off">
+                清除筛选条件
+              </mdui-button>
+            </div>
+          </div>
+        </div>
+      </mdui-navigation-drawer>
+
+      <!-- Main Now Playing Stage -->
+      <mdui-layout-main id="player-main">
+        <audio id="audio-engine" preload="metadata"></audio>
+
+        <div class="stage-shell">
+          <div class="stage-ambient-glow" aria-hidden="true"></div>
+
+          <div id="preview-restricted-banner" class="restricted-banner hidden" role="status">
+            <mdui-icon name="lock_outline"></mdui-icon>
+            <span>管理员已关闭公开试听与下载权限，当前仅显示曲目信息，无法直接播放媒体流。</span>
+          </div>
+
+          <mdui-card id="stage-empty" variant="outlined" class="stage-empty hidden">
+            <mdui-icon name="library_music--outlined"></mdui-icon>
+            <h1 class="stage-empty-title">班级曲库暂无可播放曲目</h1>
+            <p class="stage-empty-desc">管理员审核通过并下载完成后，曲目将自动实时同步到此处。</p>
+            <mdui-button id="stage-refresh-btn" variant="tonal" icon="refresh">刷新曲库</mdui-button>
+          </mdui-card>
+
+          <mdui-card id="stage-player" variant="elevated" class="stage-card">
+            <div class="stage-media-area">
+              <div id="audio-art-wrap" class="artwork-wrap">
+                <img
+                  id="stage-cover"
+                  class="artwork-img"
+                  src=""
+                  alt="曲目封面"
+                  referrerpolicy="no-referrer"
+                />
+                <span id="stage-format-badge" class="media-format-badge">MP3</span>
+              </div>
+
+              <div id="video-stage-wrap" class="video-wrap hidden">
+                <video
+                  id="video-engine"
+                  class="video-player"
+                  preload="metadata"
+                  playsinline
+                ></video>
+                <div class="video-overlay-actions">
+                  <mdui-tooltip content="画中画">
+                    <mdui-button-icon
+                      id="video-pip-btn"
+                      variant="filled"
+                      icon="picture_in_picture_alt"
+                      aria-label="画中画"
+                    ></mdui-button-icon>
+                  </mdui-tooltip>
+                  <mdui-tooltip content="视频全屏">
+                    <mdui-button-icon
+                      id="video-fullscreen-btn"
+                      variant="filled"
+                      icon="open_in_full"
+                      aria-label="视频全屏"
+                    ></mdui-button-icon>
+                  </mdui-tooltip>
+                </div>
+              </div>
+            </div>
+
+            <div class="stage-meta">
+              <h1 id="stage-title" class="stage-title">加载曲库中...</h1>
+              <div id="stage-meta-row" class="stage-meta-row"></div>
+              <div id="stage-dedication" class="stage-dedication hidden"></div>
+            </div>
+
+            <div id="buffering-wrap" class="buffering-wrap hidden">
+              <mdui-linear-progress></mdui-linear-progress>
+            </div>
+
+            <div class="stage-seek-section">
+              <mdui-slider id="seek-slider" min="0" max="1000" value="0" disabled></mdui-slider>
+              <div class="time-row">
+                <span id="time-current">0:00</span>
+                <span id="time-total">0:00</span>
+              </div>
+            </div>
+
+            <div class="stage-transport">
+              <mdui-tooltip id="mode-tooltip" content="列表循环 (L)">
+                <mdui-button-icon
+                  id="mode-btn"
+                  icon="repeat"
+                  aria-label="切换播放模式"
+                ></mdui-button-icon>
+              </mdui-tooltip>
+
+              <mdui-tooltip content="上一首 (P)">
+                <mdui-button-icon
+                  id="prev-btn"
+                  variant="tonal"
+                  icon="skip_previous"
+                  aria-label="上一首"
+                ></mdui-button-icon>
+              </mdui-tooltip>
+
+              <mdui-tooltip id="play-tooltip" content="播放 / 暂停 (Space)">
+                <mdui-fab
+                  id="play-fab"
+                  size="large"
+                  variant="primary"
+                  icon="play_arrow"
+                  aria-label="播放或暂停"
+                ></mdui-fab>
+              </mdui-tooltip>
+
+              <mdui-tooltip content="下一首 (N)">
+                <mdui-button-icon
+                  id="next-btn"
+                  variant="tonal"
+                  icon="skip_next"
+                  aria-label="下一首"
+                ></mdui-button-icon>
+              </mdui-tooltip>
+
+              <mdui-dropdown placement="top-end">
+                <mdui-button
+                  slot="trigger"
+                  id="speed-btn"
+                  variant="text"
+                  class="speed-btn"
+                  aria-label="播放倍速"
+                >
+                  1.0x
+                </mdui-button>
+                <mdui-menu id="speed-menu" selects="single" value="1">
+                  <mdui-menu-item value="0.75">0.75x</mdui-menu-item>
+                  <mdui-menu-item value="1">1.0x（正常）</mdui-menu-item>
+                  <mdui-menu-item value="1.25">1.25x</mdui-menu-item>
+                  <mdui-menu-item value="1.5">1.5x</mdui-menu-item>
+                  <mdui-menu-item value="2">2.0x</mdui-menu-item>
+                </mdui-menu>
+              </mdui-dropdown>
+            </div>
+
+            <div class="stage-utility-row">
+              <div class="volume-group">
+                <mdui-tooltip id="mute-tooltip" content="静音 (M)">
+                  <mdui-button-icon
+                    id="mute-btn"
+                    icon="volume_up"
+                    aria-label="静音或取消静音"
+                  ></mdui-button-icon>
+                </mdui-tooltip>
+                <mdui-slider
+                  id="volume-slider"
+                  min="0"
+                  max="100"
+                  value="85"
+                  class="volume-slider"
+                ></mdui-slider>
+              </div>
+
+              <div class="utility-right">
+                <span id="track-index-label" class="track-index-label">- / -</span>
+                <mdui-tooltip content="保存当前文件">
+                  <mdui-button-icon
+                    id="download-btn"
+                    icon="download"
+                    aria-label="保存当前文件"
+                  ></mdui-button-icon>
+                </mdui-tooltip>
+              </div>
+            </div>
+          </mdui-card>
+        </div>
+      </mdui-layout-main>
+    </mdui-layout>
+
+    <!-- Keyboard Shortcuts Dialog -->
+    <mdui-dialog id="shortcuts-dialog" close-on-esc close-on-overlay-click headline="键盘快捷键">
+      <div class="shortcuts-grid">
+        <div class="shortcut-row">
+          <span class="shortcut-keys"><kbd>Space</kbd> / <kbd>K</kbd></span>
+          <span class="shortcut-desc">播放 / 暂停</span>
+        </div>
+        <div class="shortcut-row">
+          <span class="shortcut-keys"><kbd>←</kbd> / <kbd>→</kbd></span>
+          <span class="shortcut-desc">快退 / 快进 5 秒</span>
+        </div>
+        <div class="shortcut-row">
+          <span class="shortcut-keys"><kbd>P</kbd> / <kbd>N</kbd></span>
+          <span class="shortcut-desc">上一首 / 下一首</span>
+        </div>
+        <div class="shortcut-row">
+          <span class="shortcut-keys"><kbd>↑</kbd> / <kbd>↓</kbd></span>
+          <span class="shortcut-desc">音量增减 5%</span>
+        </div>
+        <div class="shortcut-row">
+          <span class="shortcut-keys"><kbd>M</kbd></span>
+          <span class="shortcut-desc">静音 / 取消静音</span>
+        </div>
+        <div class="shortcut-row">
+          <span class="shortcut-keys"><kbd>L</kbd></span>
+          <span class="shortcut-desc">切换循环模式</span>
+        </div>
+        <div class="shortcut-row">
+          <span class="shortcut-keys"><kbd>F</kbd></span>
+          <span class="shortcut-desc">全屏显示</span>
+        </div>
+        <div class="shortcut-row">
+          <span class="shortcut-keys"><kbd>Q</kbd></span>
+          <span class="shortcut-desc">展开 / 收起播放列表</span>
+        </div>
+      </div>
+      <mdui-button slot="action" variant="filled" id="shortcuts-close-btn">知道了</mdui-button>
+    </mdui-dialog>
+
+    <script type="module" src="/src/player.js"></script>
+  </body>
+</html>
