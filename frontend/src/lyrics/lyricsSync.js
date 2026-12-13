@@ -27,13 +27,10 @@ export function computeSyllableProgress(timeMs, startMs, endMs) {
 }
 
 /**
- * Compute monotonic [0, 1] upward float curve so each syllable rises as sung and stays lifted.
+ * Compute upward float factor matching syllable fill progress [0, 1] 1:1.
  */
 export function computeSyllableLift(progress) {
-  const p = clamp01(progress);
-  if (p <= 0) return 0;
-  if (p >= 1) return 1;
-  return clamp01(Math.sin(p * Math.PI * 0.5));
+  return clamp01(progress);
 }
 
 /**

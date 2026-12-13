@@ -450,10 +450,8 @@ body.is-video-mode .am-line-main {
   white-space: pre-wrap;
   background-image: linear-gradient(
     90deg,
-    var(--am-ink-active) 0%,
-    var(--am-ink-active) var(--p, 0%),
-    var(--am-ink-idle) calc(var(--p, 0%) + 9%),
-    var(--am-ink-idle) 100%
+    var(--am-ink-active) calc(var(--p, 0%) * 1.12 - 11%),
+    var(--am-ink-idle) calc(var(--p, 0%) * 1.12 - 1%)
   );
   -webkit-background-clip: text;
   background-clip: text;

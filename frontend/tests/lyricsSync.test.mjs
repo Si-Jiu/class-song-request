@@ -76,13 +76,12 @@ describe('computeSyllableProgress', () => {
 });
 
 describe('computeSyllableLift', () => {
-  it('rises monotonically and stays lifted after a syllable completes', () => {
+  it('matches syllable fill progress 1:1 and stays lifted after completion', () => {
+    assert.equal(computeSyllableLift(-0.2), 0);
     assert.equal(computeSyllableLift(0), 0);
-    const q1 = computeSyllableLift(0.25);
-    const q2 = computeSyllableLift(0.5);
-    const q3 = computeSyllableLift(0.75);
-    assert.ok(q1 > 0 && q1 < q2);
-    assert.ok(q2 < q3 && q3 < 1);
+    assert.equal(computeSyllableLift(0.25), 0.25);
+    assert.equal(computeSyllableLift(0.5), 0.5);
+    assert.equal(computeSyllableLift(0.75), 0.75);
     assert.equal(computeSyllableLift(1), 1);
     assert.equal(computeSyllableLift(1.5), 1);
   });
@@ -152,7 +151,7 @@ describe('computeLyricsFrame', () => {
     assert.equal(line0.syllables[0].progress, 1);
     assert.equal(line0.syllables[0].lift, 1);
     assert.ok(line0.syllables[2].progress > 0 && line0.syllables[2].progress < 1);
-    assert.ok(line0.syllables[2].lift > 0 && line0.syllables[2].lift < 1);
+    assert.equal(line0.syllables[2].lift, line0.syllables[2].progress);
     assert.ok(line0.bgVocals[0].syllables[0].progress > 0);
   });
 
