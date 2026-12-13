@@ -31,7 +31,7 @@ function loadBoolPref(key, fallback) {
  */
 export function createLyricsStage(containerEl, { onSeek } = {}) {
   containerEl.innerHTML = '';
-  containerEl.className = 'am-lyrics-stage';
+  containerEl.classList.add('am-lyrics-stage');
 
   // Top utility bar inside lyrics pane
   const toolbarEl = document.createElement('div');
@@ -612,8 +612,11 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
 
   function setVisible(visible) {
     stageState.visible = Boolean(visible);
-    if (visible) {
+    containerEl.setAttribute('aria-hidden', String(!stageState.visible));
+    if (stageState.visible) {
       syncNow(stageState.mediaProvider?.()?.currentTime || 0);
+    } else {
+      clearBrowsingLock(false);
     }
     ensureLoop();
   }

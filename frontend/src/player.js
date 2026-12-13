@@ -82,6 +82,7 @@ const restrictedBannerEl = document.getElementById('preview-restricted-banner');
 const stageEmptyEl = document.getElementById('stage-empty');
 const stageRefreshBtnEl = document.getElementById('stage-refresh-btn');
 const stagePlayerEl = document.getElementById('stage-player');
+const stagePlayerPaneEl = stagePlayerEl.querySelector('.stage-player-pane');
 const audioArtWrapEl = document.getElementById('audio-art-wrap');
 const stageCoverEl = document.getElementById('stage-cover');
 const stageFormatBadgeEl = document.getElementById('stage-format-badge');
@@ -323,23 +324,152 @@ async function setPlaylistDrawerMode({ modal, open }) {
   syncDrawerToggleBtn();
 }
 
-function applyLyricsLayoutMode(enabled, { syncDrawer = true } = {}) {
+let activePlayerGlideAnim = null;
+let activeLyricsFadeAnim = null;
+let lyricsTransitionSeq = 0;
+
+function clearLyricsExitingPin() {
+  lyricsStagePaneEl.classList.remove('is-lyrics-exiting');
+  lyricsStagePaneEl.style.left = '';
+  lyricsStagePaneEl.style.top = '';
+  lyricsStagePaneEl.style.width = '';
+  lyricsStagePaneEl.style.height = '';
+}
+
+function applyLyricsLayoutMode(enabled, { syncDrawer = true, animate = false } = {}) {
   const hasSong = Boolean(playerState.currentSong);
-  const active = Boolean(enabled && hasSong);
+  const immersive = hasSong;
+  const lyricsOpen = Boolean(enabled && hasSong);
   const isVideo = isVideoSong(playerState.currentSong);
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const prevImmersive = document.body.classList.contains('is-immersive-lyrics');
+  const prevLyricsOpen = document.body.classList.contains('is-lyrics-open');
+  const shouldAnimate =
+    animate && !reducedMotion && hasSong && prevImmersive && lyricsOpen !== prevLyricsOpen;
 
-  document.body.classList.toggle('is-immersive-lyrics', active);
-  document.body.classList.toggle('is-video-mode', Boolean(active && isVideo));
+  let firstPlayerRect = null;
+  let firstLyricsRect = null;
+  let firstCardRect = null;
+  if (shouldAnimate && stagePlayerPaneEl) {
+    firstPlayerRect = stagePlayerPaneEl.getBoundingClientRect();
+    if (!lyricsOpen) {
+      firstLyricsRect = lyricsStagePaneEl.getBoundingClientRect();
+      firstCardRect = stagePlayerEl.getBoundingClientRect();
+    }
+  }
 
-  lyricsBackdrop.setActive(active);
-  lyricsStage.setVisible(active);
+  if (activePlayerGlideAnim) {
+    activePlayerGlideAnim.cancel();
+    activePlayerGlideAnim = null;
+  }
+  if (activeLyricsFadeAnim) {
+    activeLyricsFadeAnim.cancel();
+    activeLyricsFadeAnim = null;
+  }
+  clearLyricsExitingPin();
+  const seq = ++lyricsTransitionSeq;
+
+  document.body.classList.toggle('is-immersive-lyrics', immersive);
+  document.body.classList.toggle('is-lyrics-open', lyricsOpen);
+  document.body.classList.toggle('is-lyrics-collapsed', immersive && !lyricsOpen);
+  document.body.classList.toggle('is-video-mode', Boolean(immersive && isVideo));
+
+  lyricsBackdrop.setActive(immersive);
+  lyricsStage.setVisible(lyricsOpen);
 
   lyricsToggleBtnEl.variant = playerState.lyricsEnabled ? 'tonal' : 'standard';
   lyricsToggleBtnEl.icon = playerState.lyricsEnabled ? 'lyrics' : 'lyrics--outlined';
-  lyricsToggleTooltipEl.content = playerState.lyricsEnabled ? '收起歌词 (G)' : '沉浸歌词 (G)';
+  lyricsToggleTooltipEl.content = playerState.lyricsEnabled ? '收起歌词 (G)' : '展开歌词 (G)';
+
+  if (shouldAnimate && firstPlayerRect && stagePlayerPaneEl) {
+    const lastPlayerRect = stagePlayerPaneEl.getBoundingClientRect();
+    const dx =
+      firstPlayerRect.left +
+      firstPlayerRect.width / 2 -
+      (lastPlayerRect.left + lastPlayerRect.width / 2);
+    const dy =
+      firstPlayerRect.top +
+      firstPlayerRect.height / 2 -
+      (lastPlayerRect.top + lastPlayerRect.height / 2);
+
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+      activePlayerGlideAnim = stagePlayerPaneEl.animate(
+        [
+          { transform: `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)` },
+          { transform: 'translate3d(0, 0, 0)' },
+        ],
+        {
+          duration: 520,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        },
+      );
+      activePlayerGlideAnim.addEventListener(
+        'finish',
+        () => {
+          if (seq === lyricsTransitionSeq) activePlayerGlideAnim = null;
+        },
+        { once: true },
+      );
+    }
+
+    const slideOffset = window.innerWidth < 960 ? '0, 24px, 0' : '32px, 0, 0';
+    if (!lyricsOpen && firstLyricsRect && firstCardRect && firstLyricsRect.width > 0) {
+      lyricsStagePaneEl.style.left = `${(firstLyricsRect.left - firstCardRect.left).toFixed(2)}px`;
+      lyricsStagePaneEl.style.top = `${(firstLyricsRect.top - firstCardRect.top).toFixed(2)}px`;
+      lyricsStagePaneEl.style.width = `${firstLyricsRect.width.toFixed(2)}px`;
+      lyricsStagePaneEl.style.height = `${firstLyricsRect.height.toFixed(2)}px`;
+      lyricsStagePaneEl.classList.add('is-lyrics-exiting');
+
+      const exitAnim = lyricsStagePaneEl.animate(
+        [
+          { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
+          { opacity: 0, transform: `translate3d(${slideOffset}) scale(0.97)` },
+        ],
+        {
+          duration: 340,
+          easing: 'cubic-bezier(0.4, 0, 1, 1)',
+          fill: 'forwards',
+        },
+      );
+      activeLyricsFadeAnim = exitAnim;
+      exitAnim.addEventListener(
+        'finish',
+        () => {
+          if (seq !== lyricsTransitionSeq) return;
+          clearLyricsExitingPin();
+          exitAnim.cancel();
+          if (activeLyricsFadeAnim === exitAnim) activeLyricsFadeAnim = null;
+        },
+        { once: true },
+      );
+    } else if (lyricsOpen) {
+      const enterAnim = lyricsStagePaneEl.animate(
+        [
+          { opacity: 0, transform: `translate3d(${slideOffset}) scale(0.98)` },
+          { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
+        ],
+        {
+          duration: 460,
+          delay: 60,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          fill: 'backwards',
+        },
+      );
+      activeLyricsFadeAnim = enterAnim;
+      enterAnim.addEventListener(
+        'finish',
+        () => {
+          if (seq === lyricsTransitionSeq && activeLyricsFadeAnim === enterAnim) {
+            activeLyricsFadeAnim = null;
+          }
+        },
+        { once: true },
+      );
+    }
+  }
 
   if (syncDrawer) {
-    if (active) {
+    if (hasSong) {
       setPlaylistDrawerMode({ modal: true, open: false });
     } else {
       setPlaylistDrawerMode({ modal: false, open: window.innerWidth >= 840 });
@@ -350,7 +480,7 @@ function applyLyricsLayoutMode(enabled, { syncDrawer = true } = {}) {
 function toggleLyricsMode() {
   playerState.lyricsEnabled = !playerState.lyricsEnabled;
   localStorage.setItem(STORAGE_KEYS.lyricsMode, playerState.lyricsEnabled ? 'on' : 'off');
-  applyLyricsLayoutMode(playerState.lyricsEnabled, { syncDrawer: true });
+  applyLyricsLayoutMode(playerState.lyricsEnabled, { syncDrawer: false, animate: true });
 }
 
 lyricsToggleBtnEl.addEventListener('click', toggleLyricsMode);
@@ -386,8 +516,8 @@ function syncDrawerToggleBtn() {
 }
 
 applyLyricsLayoutMode(false, { syncDrawer: false });
-playlistDrawerEl.modal = Boolean(playerState.lyricsEnabled);
-playlistDrawerEl.open = window.innerWidth >= 840 && !playerState.lyricsEnabled;
+playlistDrawerEl.modal = true;
+playlistDrawerEl.open = false;
 syncDrawerToggleBtn();
 
 playlistToggleBtnEl.addEventListener('click', () => {
