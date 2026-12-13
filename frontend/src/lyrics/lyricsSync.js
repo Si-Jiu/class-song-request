@@ -186,6 +186,39 @@ export function computeLyricsFrame(lyricsDoc, mediaTimeSec) {
 }
 
 /**
+ * Compute viewport scrollTop that anchors the primary lyric line around 38% of viewport height
+ * even when romaji/translation expand the block downward.
+ */
+export function computeLyricsScrollTarget({
+  lineTop,
+  lineHeight,
+  mainHeight = lineHeight,
+  viewportHeight,
+  paddingTop = 8,
+}) {
+  if (!Number.isFinite(viewportHeight) || viewportHeight <= 0 || !Number.isFinite(lineTop)) {
+    return 0;
+  }
+  const safeLineHeight = Number.isFinite(lineHeight) && lineHeight > 0 ? lineHeight : 0;
+  const safeMainHeight = Number.isFinite(mainHeight) && mainHeight > 0 ? mainHeight : safeLineHeight;
+  const safePaddingTop = Number.isFinite(paddingTop) ? paddingTop : 0;
+
+  let targetTop = lineTop + safePaddingTop + safeMainHeight * 0.5 - viewportHeight * 0.38;
+
+  const bottomOverflow = lineTop + safeLineHeight - (targetTop + viewportHeight * 0.82);
+  if (bottomOverflow > 0) {
+    targetTop += bottomOverflow;
+  }
+
+  const maxTop = lineTop - viewportHeight * 0.22;
+  if (targetTop > maxTop) {
+    targetTop = maxTop;
+  }
+
+  return Math.max(0, targetTop);
+}
+
+/**
  * Format millisecond offset into human-readable label (e.g. "+0.2s（提前）").
  */
 export function formatOffsetLabel(offsetMs, locale = null) {

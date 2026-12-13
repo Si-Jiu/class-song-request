@@ -2,6 +2,7 @@ import { t } from '../i18n/index.js';
 import {
   computeInterludeDotStates,
   computeLyricsFrame,
+  computeLyricsScrollTarget,
   computeSyllableLift,
   computeSyllableProgress,
   formatOffsetLabel,
@@ -150,12 +151,14 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
     stageState.showTranslation = !stageState.showTranslation;
     localStorage.setItem(PREF_KEYS.translation, String(stageState.showTranslation));
     syncToggleButtons();
+    recenterActiveView('auto');
   });
 
   romaBtnEl.addEventListener('click', () => {
     stageState.showRomaji = !stageState.showRomaji;
     localStorage.setItem(PREF_KEYS.romaji, String(stageState.showRomaji));
     syncToggleButtons();
+    recenterActiveView('auto');
   });
 
   function clearBrowsingLock(scrollBack = false) {
@@ -188,14 +191,21 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
   viewportEl.addEventListener('touchstart', markUserBrowsing, { passive: true });
   recenterBtnEl.addEventListener('click', () => clearBrowsingLock(true));
 
-  function scrollElementToCenter(el, behavior = 'smooth', minHeight = 0) {
+  function scrollElementToCenter(el, behavior = 'smooth', { minHeight = 0, mainEl = null } = {}) {
     if (!el) return;
     const vpHeight = viewportEl.clientHeight;
     if (!vpHeight) return;
-    const elHeight = Math.max(minHeight, el.offsetHeight);
-    const targetTop = el.offsetTop - vpHeight * 0.38 + elHeight * 0.5;
+    const lineHeight = Math.max(minHeight, el.offsetHeight);
+    const mainHeight = mainEl ? Math.max(minHeight, mainEl.offsetHeight) : lineHeight;
+    const targetTop = computeLyricsScrollTarget({
+      lineTop: el.offsetTop,
+      lineHeight,
+      mainHeight,
+      viewportHeight: vpHeight,
+      paddingTop: mainEl ? 8 : 0,
+    });
     viewportEl.scrollTo({
-      top: Math.max(0, targetTop),
+      top: targetTop,
       behavior,
     });
   }
@@ -203,7 +213,22 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
   function scrollLineToCenter(lineIdx, behavior = 'smooth') {
     const ref = stageState.lineRefs[lineIdx];
     if (!ref) return;
-    scrollElementToCenter(ref.el, behavior);
+    scrollElementToCenter(ref.el, behavior, { mainEl: ref.mainEl });
+  }
+
+  function recenterActiveView(behavior = 'auto') {
+    if (!stageState.doc?.is_synced || performance.now() < stageState.userBrowsingUntil) {
+      return;
+    }
+    if (stageState.lastPrimaryIndex >= 0) {
+      scrollLineToCenter(stageState.lastPrimaryIndex, behavior);
+    } else if (stageState.interludePhase === 'visible' && interludeEl.parentNode === listEl) {
+      if (interludeEl.previousSibling === null) {
+        viewportEl.scrollTo({ top: 0, behavior });
+      } else {
+        scrollElementToCenter(interludeEl, behavior, { minHeight: 36 });
+      }
+    }
   }
 
   function createSyllableSpan(syl, extraClass = 'am-syl') {
@@ -525,7 +550,7 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
             if (frame.interlude.anchorIndex < 0) {
               viewportEl.scrollTo({ top: 0, behavior: 'smooth' });
             } else {
-              scrollElementToCenter(interludeEl, 'smooth', 36);
+              scrollElementToCenter(interludeEl, 'smooth', { minHeight: 36 });
             }
           }
         }

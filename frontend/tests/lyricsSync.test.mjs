@@ -7,6 +7,7 @@ import {
   computeInterludeDotStates,
   computeLongSyllableGlow,
   computeLyricsFrame,
+  computeLyricsScrollTarget,
   computeSyllableLift,
   computeSyllableProgress,
   formatOffsetLabel,
@@ -183,6 +184,34 @@ describe('computeLyricsFrame', () => {
     assert.equal(frame.isSynced, false);
     assert.deepEqual(frame.activeIndices, []);
     assert.equal(frame.interlude.active, false);
+  });
+});
+
+describe('computeLyricsScrollTarget', () => {
+  it('anchors the main lyric line consistently when romaji and translation expand height', () => {
+    const compactTop = computeLyricsScrollTarget({
+      lineTop: 600,
+      lineHeight: 56,
+      mainHeight: 40,
+      viewportHeight: 600,
+    });
+    const expandedTop = computeLyricsScrollTarget({
+      lineTop: 600,
+      lineHeight: 160,
+      mainHeight: 40,
+      viewportHeight: 600,
+    });
+    assert.equal(expandedTop, compactTop);
+
+    // Tall multi-line block nudges down to respect bottom 82% margin, while keeping >= 22% top clearance
+    const tallTop = computeLyricsScrollTarget({
+      lineTop: 600,
+      lineHeight: 340,
+      mainHeight: 80,
+      viewportHeight: 600,
+    });
+    assert.ok(tallTop > compactTop);
+    assert.ok(600 - tallTop >= 600 * 0.22 - 0.01);
   });
 });
 

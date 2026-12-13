@@ -329,11 +329,13 @@ body.is-immersive-lyrics.is-lyrics-open .stage-lyrics-pane {
 }
 
 .am-lyrics-viewport {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 24vh 14px 36vh;
+  overflow-anchor: none;
+  padding: clamp(160px, 28vh, 280px) 14px 40vh;
   scrollbar-width: none;
   mask-image: linear-gradient(
     to bottom,
