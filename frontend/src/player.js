@@ -36,7 +36,16 @@ import {
   resolvePlaybackList,
   upsertCompletedSong,
 } from './playerLogic.js';
-import { applySeedColor, applyThemeMode, initTheme } from './theme.js';
+import { extractPaletteFromUrl } from './coverColor.js';
+import {
+  applyRuntimeColorScheme,
+  applySeedColor,
+  applyThemeMode,
+  DEFAULT_SEED_COLOR,
+  DYNAMIC_COLOR_VALUE,
+  initTheme,
+  PLAYER_COLOR_KEY,
+} from './theme.js';
 import {
   bindCoverFallbacks,
   escapeHtml,
@@ -61,6 +70,7 @@ const appTitleEl = document.getElementById('player-app-title');
 const liveDotEl = document.getElementById('player-live-dot');
 const liveLabelEl = document.getElementById('player-live-label');
 const colorMenuEl = document.getElementById('player-color-menu');
+const dynamicSwatchEl = document.getElementById('player-dynamic-swatch');
 const themeMenuEl = document.getElementById('player-theme-menu');
 const themeBtnEl = document.getElementById('player-theme-btn');
 const langMenuEl = document.getElementById('player-lang-menu');
@@ -153,6 +163,8 @@ const playerState = {
   lyricsEnabled: loadSavedLyricsMode(),
   lyricsRequestSeq: 0,
   currentLyrics: null,
+  colorMode: DYNAMIC_COLOR_VALUE,
+  colorExtractSeq: 0,
 };
 
 function loadSavedLyricsMode() {
@@ -217,10 +229,50 @@ if (langMenuEl) {
   });
 }
 
-const { activeColor, activeMode } = initTheme();
+const { activeColor, activeMode } = initTheme({
+  colorStorageKey: PLAYER_COLOR_KEY,
+  defaultColor: DYNAMIC_COLOR_VALUE,
+});
+playerState.colorMode = activeColor;
 colorMenuEl.value = activeColor;
 themeMenuEl.value = activeMode;
 syncThemeButtonIcon(activeMode);
+
+function getSongCoverUrl(song) {
+  return song?.id && song?.thumbnail ? `/api/songs/${song.id}/cover` : '';
+}
+
+function updateDynamicSwatch(hex) {
+  if (!dynamicSwatchEl) return;
+  dynamicSwatchEl.style.background = hex || '';
+}
+
+async function syncDynamicCoverColor(song) {
+  const seq = ++playerState.colorExtractSeq;
+  if (playerState.colorMode !== DYNAMIC_COLOR_VALUE) {
+    applyRuntimeColorScheme(playerState.colorMode);
+    updateDynamicSwatch('');
+    return;
+  }
+
+  const coverUrl = getSongCoverUrl(song);
+  if (!song || !coverUrl) {
+    applyRuntimeColorScheme(DEFAULT_SEED_COLOR);
+    updateDynamicSwatch('');
+    return;
+  }
+
+  const palette = await extractPaletteFromUrl(coverUrl, { fallbackHex: DEFAULT_SEED_COLOR });
+  if (
+    seq !== playerState.colorExtractSeq ||
+    playerState.colorMode !== DYNAMIC_COLOR_VALUE ||
+    playerState.currentSong?.id !== song.id
+  ) {
+    return;
+  }
+  applyRuntimeColorScheme(palette.seedHex, palette);
+  updateDynamicSwatch(palette.isFallback ? '' : palette.seedHex);
+}
 
 function syncThemeButtonIcon(mode) {
   if (mode === 'light') {
@@ -234,8 +286,10 @@ function syncThemeButtonIcon(mode) {
 
 colorMenuEl.addEventListener('change', () => {
   if (!colorMenuEl.value) return;
-  const chosen = applySeedColor(colorMenuEl.value);
+  const chosen = applySeedColor(colorMenuEl.value, { storageKey: PLAYER_COLOR_KEY });
   colorMenuEl.value = chosen;
+  playerState.colorMode = chosen;
+  syncDynamicCoverColor(playerState.currentSong);
 });
 
 themeMenuEl.addEventListener('change', () => {
@@ -785,12 +839,20 @@ function renderStageMetadata(song) {
   stageDedicationEl.classList.remove('hidden');
 
   stageFormatBadgeEl.textContent = formatLabel(song.format);
-  stageCoverEl.src = song.thumbnail || FALLBACK_COVER;
+  const proxyCover = getSongCoverUrl(song);
+  const rawThumb = (song.thumbnail || '').trim();
+  let triedRawThumb = false;
   stageCoverEl.onerror = () => {
+    if (!triedRawThumb && rawThumb && stageCoverEl.src !== rawThumb) {
+      triedRawThumb = true;
+      stageCoverEl.src = rawThumb;
+      return;
+    }
     if (stageCoverEl.src !== FALLBACK_COVER) {
       stageCoverEl.src = FALLBACK_COVER;
     }
   };
+  stageCoverEl.src = proxyCover || rawThumb || FALLBACK_COVER;
 }
 
 function updatePlaybackUIState(playing) {
@@ -820,6 +882,7 @@ function enterEmptyStage() {
   playerState.currentLyrics = null;
   lyricsStage.setLyrics(null);
   lyricsBackdrop.setCover('');
+  syncDynamicCoverColor(null);
   applyLyricsLayoutMode(false, { syncDrawer: true });
   seekSliderEl.value = 0;
   seekSliderEl.disabled = true;
@@ -857,7 +920,8 @@ function loadSong(song, { autoplay = false, pushHistory = true } = {}) {
   stageEmptyEl.classList.add('hidden');
   stagePlayerEl.classList.remove('hidden');
   renderStageMetadata(song);
-  lyricsBackdrop.setCover(song.thumbnail || FALLBACK_COVER);
+  lyricsBackdrop.setCover(getSongCoverUrl(song), song.thumbnail || FALLBACK_COVER);
+  syncDynamicCoverColor(song);
   applyLyricsLayoutMode(playerState.lyricsEnabled, { syncDrawer: !hadSong });
   loadLyricsForSong(song);
 
@@ -1421,8 +1485,13 @@ function handleSongEvent(incomingSong) {
     incomingSong.status === 'completed' &&
     playerState.currentSong.id === incomingSong.id
   ) {
+    const thumbChanged = playerState.currentSong.thumbnail !== incomingSong.thumbnail;
     playerState.currentSong = incomingSong;
     renderStageMetadata(incomingSong);
+    if (thumbChanged) {
+      lyricsBackdrop.setCover(getSongCoverUrl(incomingSong), incomingSong.thumbnail || FALLBACK_COVER);
+      syncDynamicCoverColor(incomingSong);
+    }
     syncAppTitleAndBanner();
     updateTrackIndexLabel();
   }

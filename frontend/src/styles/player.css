@@ -50,6 +50,7 @@ body {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  transition: background-color 480ms ease, color 480ms ease;
 }
 
 .brand-emblem mdui-icon {
@@ -95,6 +96,10 @@ body {
   height: 16px;
   border-radius: 50%;
   border: 1px solid rgba(var(--mdui-color-outline), 0.4);
+}
+
+.swatch-dot.swatch-dynamic {
+  background: conic-gradient(from 0deg, #ff6b6b, #ffd93d, #6bcb77, #4d96ff, #c77dff, #ff6b6b);
 }
 
 /* Supporting Playlist Drawer */
@@ -393,6 +398,7 @@ mdui-list-item[active] .track-title {
     rgba(var(--mdui-color-primary-container), 0.42) 0%,
     rgba(var(--mdui-color-surface), 0) 68%
   );
+  transition: background 480ms ease;
 }
 
 .restricted-banner {

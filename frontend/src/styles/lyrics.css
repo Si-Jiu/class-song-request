@@ -19,9 +19,10 @@
   position: absolute;
   inset: -15%;
   background:
-    radial-gradient(circle at 22% 28%, rgba(var(--mdui-color-primary), 0.55) 0%, transparent 55%),
-    radial-gradient(circle at 78% 72%, rgba(var(--mdui-color-tertiary, 103, 80, 164), 0.45) 0%, transparent 55%),
+    radial-gradient(circle at 22% 28%, rgba(var(--cover-primary-rgb, var(--mdui-color-primary)), 0.56) 0%, transparent 56%),
+    radial-gradient(circle at 78% 72%, rgba(var(--cover-secondary-rgb, var(--mdui-color-tertiary, 103, 80, 164)), 0.46) 0%, transparent 56%),
     linear-gradient(145deg, #0b1017 0%, #161b24 100%);
+  transition: background 520ms ease;
 }
 
 .am-backdrop-layer {
@@ -88,9 +89,10 @@ body.is-immersive-lyrics {
 }
 
 body.is-immersive-lyrics #player-top-bar {
-  background-color: rgba(12, 16, 22, 0.42);
+  background-color: rgba(var(--cover-glass-rgb, 12, 16, 22), 0.46);
   color: rgba(255, 255, 255, 0.94);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  transition: background-color 480ms ease;
 }
 
 body.is-immersive-lyrics #player-top-bar mdui-button-icon {
@@ -173,11 +175,12 @@ body.is-immersive-lyrics .stage-player-pane::before {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: rgba(14, 18, 26, 0.34);
+  background: rgba(var(--cover-glass-rgb, 14, 18, 26), 0.42);
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
   pointer-events: none;
   z-index: 0;
+  transition: background-color 480ms ease;
 }
 
 body.is-immersive-lyrics .stage-player-pane > * {
@@ -186,7 +189,9 @@ body.is-immersive-lyrics .stage-player-pane > * {
 
 body.is-immersive-lyrics .artwork-wrap {
   width: min(290px, 34vh, 100%);
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.45);
+  box-shadow:
+    0 24px 52px rgba(var(--cover-glow-rgb, 0, 0, 0), 0.34),
+    0 14px 32px rgba(0, 0, 0, 0.44);
 }
 
 body.is-immersive-lyrics .stage-title {

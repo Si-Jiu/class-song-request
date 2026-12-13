@@ -103,6 +103,10 @@ body {
   border: 1px solid rgba(var(--mdui-color-outline), 0.4);
 }
 
+.swatch-dot.swatch-dynamic {
+  background: conic-gradient(from 0deg, #ff6b6b, #ffd93d, #6bcb77, #4d96ff, #c77dff, #ff6b6b);
+}
+
 /* Responsive Navigation Switching (MD3 840px Breakpoint) */
 @media (max-width: 839.98px) {
   #nav-rail {

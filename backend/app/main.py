@@ -20,6 +20,7 @@ from .auth import (
     require_admin,
     verify_password,
 )
+from .cover_cache import delete_cached_covers, get_or_fetch_cover
 from .database import Database, utc_now_iso
 from .downloader import (
     DownloadManager,
@@ -311,6 +312,31 @@ def create_app() -> FastAPI:
             )
         return FileResponse(path=str(file_path), media_type=media_type)
 
+    @app.get("/api/songs/{song_id}/cover")
+    async def get_song_cover(song_id: int) -> Response:
+        song = db.get_song(song_id)
+        if not song or not song.get("thumbnail"):
+            raise HTTPException(status_code=404, detail="未找到歌曲封面")
+
+        result = await get_or_fetch_cover(
+            cfg_module.config.data_dir,
+            song_id,
+            song["thumbnail"],
+            allow_private=cfg_module.config.allow_private_urls,
+        )
+        if result is None:
+            raise HTTPException(status_code=404, detail="封面不可用")
+
+        data, mime_type = result
+        return Response(
+            content=data,
+            media_type=mime_type,
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
     @app.get("/api/events")
     async def stream_events() -> StreamingResponse:
         return StreamingResponse(
@@ -459,6 +485,7 @@ def create_app() -> FastAPI:
                     pass
 
         db.delete_song(song_id)
+        delete_cached_covers(cfg_module.config.data_dir, song_id)
         events.publish("song_deleted", {"id": song_id})
         return {"deleted": True, "id": song_id}
 

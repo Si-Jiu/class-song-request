@@ -31,16 +31,23 @@ export function createLyricsBackdrop(containerEl) {
   let activeSlot = 0;
   let currentUrl = '';
 
-  function setCover(url) {
-    const target = (url || '').trim() || FALLBACK_COVER;
+  function setCover(url, fallbackUrl = '') {
+    const target = (url || '').trim() || (fallbackUrl || '').trim() || FALLBACK_COVER;
     if (target === currentUrl) return;
     currentUrl = target;
 
     const nextSlot = activeSlot === 0 ? 1 : 0;
     const nextImg = layers[nextSlot];
     const prevImg = layers[activeSlot];
+    const secondary = (fallbackUrl || '').trim();
+    let triedSecondary = false;
 
     nextImg.onerror = () => {
+      if (!triedSecondary && secondary && secondary !== nextImg.src) {
+        triedSecondary = true;
+        nextImg.src = secondary;
+        return;
+      }
       if (nextImg.src !== FALLBACK_COVER) {
         nextImg.src = FALLBACK_COVER;
       }

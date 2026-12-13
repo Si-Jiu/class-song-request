@@ -23,7 +23,15 @@ import {
   t,
 } from './i18n/index.js';
 import { state, subscribe } from './state.js';
-import { applySeedColor, applyThemeMode, initTheme } from './theme.js';
+import { extractPaletteFromUrl } from './coverColor.js';
+import {
+  applyRuntimeColorScheme,
+  applySeedColor,
+  applyThemeMode,
+  DEFAULT_SEED_COLOR,
+  DYNAMIC_COLOR_VALUE,
+  initTheme,
+} from './theme.js';
 import { FALLBACK_COVER, formatDuration, statusMeta } from './utils.js';
 import { mountAdminView, renderAdminActiveSubTab, renderAdminSummary } from './views/adminView.js';
 import { initAdminLyricsDialog } from './views/adminLyricsDialog.js';
@@ -43,6 +51,7 @@ const liveLabel = document.getElementById('live-label');
 const railPendingBadge = document.getElementById('rail-pending-badge');
 const barPendingBadge = document.getElementById('bar-pending-badge');
 const colorSchemeMenu = document.getElementById('color-scheme-menu');
+const mainDynamicSwatch = document.getElementById('main-dynamic-swatch');
 const themeModeMenu = document.getElementById('theme-mode-menu');
 const themeToggleBtn = document.getElementById('theme-toggle-btn');
 const langMenu = document.getElementById('lang-menu');
@@ -93,9 +102,45 @@ if (langMenu) {
 }
 
 const { activeColor, activeMode } = initTheme();
+let activeColorMode = activeColor;
+let activePreviewSong = null;
+let colorExtractSeq = 0;
+
 colorSchemeMenu.value = activeColor;
 themeModeMenu.value = activeMode;
 syncThemeButtonIcon(activeMode);
+
+function updateMainDynamicSwatch(hex) {
+  if (!mainDynamicSwatch) return;
+  mainDynamicSwatch.style.background = hex || '';
+}
+
+async function syncMainDynamicColor(song) {
+  const seq = ++colorExtractSeq;
+  if (activeColorMode !== DYNAMIC_COLOR_VALUE) {
+    applyRuntimeColorScheme(activeColorMode);
+    updateMainDynamicSwatch('');
+    return;
+  }
+
+  const coverUrl = song?.id && song?.thumbnail ? `/api/songs/${song.id}/cover` : '';
+  if (!song || !coverUrl) {
+    applyRuntimeColorScheme(DEFAULT_SEED_COLOR);
+    updateMainDynamicSwatch('');
+    return;
+  }
+
+  const palette = await extractPaletteFromUrl(coverUrl, { fallbackHex: DEFAULT_SEED_COLOR });
+  if (
+    seq !== colorExtractSeq ||
+    activeColorMode !== DYNAMIC_COLOR_VALUE ||
+    activePreviewSong?.id !== song.id
+  ) {
+    return;
+  }
+  applyRuntimeColorScheme(palette.seedHex, palette);
+  updateMainDynamicSwatch(palette.isFallback ? '' : palette.seedHex);
+}
 
 function syncThemeButtonIcon(mode) {
   if (mode === 'light') {
@@ -111,6 +156,8 @@ colorSchemeMenu.addEventListener('change', () => {
   if (!colorSchemeMenu.value) return;
   const chosen = applySeedColor(colorSchemeMenu.value);
   colorSchemeMenu.value = chosen;
+  activeColorMode = chosen;
+  syncMainDynamicColor(activePreviewSong);
 });
 
 themeModeMenu.addEventListener('change', () => {
@@ -129,6 +176,9 @@ function openPlaySong(song) {
   if ((song.format || '').toLowerCase() === 'mp4') {
     audioEl.pause();
     miniPlayer.classList.add('hidden');
+    state.playerSong = null;
+    activePreviewSong = song;
+    syncMainDynamicColor(song);
     videoDialog.headline = song.title || t('videoDialog.headline');
     videoEl.src = src;
     videoDlBtn.href = dlHref;
@@ -138,6 +188,8 @@ function openPlaySong(song) {
   }
 
   state.playerSong = song;
+  activePreviewSong = song;
+  syncMainDynamicColor(song);
   playerCover.src = song.thumbnail || FALLBACK_COVER;
   playerCover.onerror = () => {
     if (playerCover.src !== FALLBACK_COVER) playerCover.src = FALLBACK_COVER;
@@ -208,6 +260,10 @@ playerCloseBtn.addEventListener('click', () => {
   audioEl.load();
   miniPlayer.classList.add('hidden');
   state.playerSong = null;
+  if (!videoDialog.open) {
+    activePreviewSong = null;
+    syncMainDynamicColor(null);
+  }
 });
 
 videoCloseBtn.addEventListener('click', () => {
@@ -218,6 +274,10 @@ videoDialog.addEventListener('closed', () => {
   videoEl.pause();
   videoEl.removeAttribute('src');
   videoEl.load();
+  if (!state.playerSong) {
+    activePreviewSong = null;
+    syncMainDynamicColor(null);
+  }
 });
 
 // Reject Dialog Handlers
