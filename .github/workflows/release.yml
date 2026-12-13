@@ -62,7 +62,7 @@ jobs:
 
       - name: Install Python & frontend dependencies
         run: |
-          pip install --no-cache-dir -r backend/requirements.txt
+          pip install -r backend/requirements.txt
           npm --prefix frontend ci
 
       - name: Run backend pytest suite
