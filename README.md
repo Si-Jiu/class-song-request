@@ -41,10 +41,11 @@
    # 编辑 .env，将 ADMIN_PASSWORD 修改为你的管理密码
    ```
 
-2. **构建并启动服务**
+2. **拉取镜像并启动服务**
 
    ```bash
-   docker compose up -d --build
+   docker compose pull
+   docker compose up -d
    ```
 
 3. **访问系统**
@@ -82,15 +83,16 @@ git push origin v1.0.0
 
 ## 常见问题
 
-### 1. 如何更新 `yt-dlp` 到最新版本？
+### 1. 如何更新镜像或升级 `yt-dlp` 到最新版本？
 ```bash
-docker compose build --no-cache backend
+docker compose pull
 docker compose up -d
 ```
 
 ### 2. 常见环境变量
 | 变量名 | 默认值 | 说明 |
 | --- | --- | --- |
+| `IMAGE_TAG` | `latest` | GHCR 预构建镜像标签（可设为具体版本如 `v1.0.0`） |
 | `APP_PORT` | `8080` | Web 主站访问端口（点歌台与审核后台） |
 | `PLAYER_PORT` | `8081` | 纯播放器独立访问端口 |
 | `ADMIN_PASSWORD` | `admin123` | 管理员登录密码 |
