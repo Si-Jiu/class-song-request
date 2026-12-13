@@ -1,0 +1,184 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  INTERLUDE_GAP_MS,
+  computeInterludeDotStates,
+  computeLongSyllableGlow,
+  computeLyricsFrame,
+  computeSyllableLift,
+  computeSyllableProgress,
+  formatOffsetLabel,
+} from '../src/lyrics/lyricsSync.js';
+
+const sampleSyllableDoc = {
+  song_id: 1,
+  status: 'found',
+  source: 'ttml',
+  format: 'ttml',
+  is_synced: true,
+  is_syllable: true,
+  offset_ms: 0,
+  lines: [
+    {
+      start_ms: 6000,
+      end_ms: 9000,
+      text: '故事的小黄花',
+      alignment: 'left',
+      syllables: [
+        { text: '故事', start_ms: 6000, end_ms: 7000 },
+        { text: '的', start_ms: 7000, end_ms: 7000 },
+        { text: '小黄花', start_ms: 7200, end_ms: 9000 },
+      ],
+      translation: 'Little yellow flower',
+      romaji: '',
+      bg_vocals: [
+        {
+          start_ms: 8200,
+          end_ms: 9000,
+          text: '(Ooh)',
+          syllables: [{ text: '(Ooh)', start_ms: 8200, end_ms: 9000 }],
+        },
+      ],
+    },
+    {
+      start_ms: 8500,
+      end_ms: 11000,
+      text: '从出生那年就飘着',
+      alignment: 'right',
+      syllables: [{ text: '从出生那年就飘着', start_ms: 8500, end_ms: 11000 }],
+      bg_vocals: [],
+    },
+    {
+      start_ms: 17000,
+      end_ms: 20000,
+      text: '童年的荡秋千',
+      alignment: 'left',
+      syllables: [{ text: '童年的荡秋千', start_ms: 17000, end_ms: 20000 }],
+      bg_vocals: [],
+    },
+  ],
+};
+
+describe('computeSyllableProgress', () => {
+  it('clamps boundaries and handles zero-duration syllables safely', () => {
+    assert.equal(computeSyllableProgress(500, 1000, 2000), 0);
+    assert.equal(computeSyllableProgress(2500, 1000, 2000), 1);
+    const mid = computeSyllableProgress(1500, 1000, 2000);
+    assert.ok(mid > 0 && mid < 1);
+
+    // Zero-duration syllable should never return NaN or Infinity
+    assert.equal(computeSyllableProgress(6999, 7000, 7000), 0);
+    assert.equal(computeSyllableProgress(7000, 7000, 7000), 1);
+    assert.ok(Number.isFinite(computeSyllableProgress(7000, 7000, 6900)));
+  });
+});
+
+describe('computeSyllableLift', () => {
+  it('rises monotonically and stays lifted after a syllable completes', () => {
+    assert.equal(computeSyllableLift(0), 0);
+    const q1 = computeSyllableLift(0.25);
+    const q2 = computeSyllableLift(0.5);
+    const q3 = computeSyllableLift(0.75);
+    assert.ok(q1 > 0 && q1 < q2);
+    assert.ok(q2 < q3 && q3 < 1);
+    assert.equal(computeSyllableLift(1), 1);
+    assert.equal(computeSyllableLift(1.5), 1);
+  });
+});
+
+describe('computeLongSyllableGlow', () => {
+  it('activates only for long sustained syllables while singing', () => {
+    assert.equal(computeLongSyllableGlow(0.5, 200), 0);
+    assert.equal(computeLongSyllableGlow(0, 1500), 0);
+    assert.equal(computeLongSyllableGlow(1, 1500), 0);
+    assert.ok(computeLongSyllableGlow(0.5, 1500) > 0.5);
+  });
+});
+
+describe('computeLyricsFrame', () => {
+  it('activates intro and inter-line interludes only when gap >= INTERLUDE_GAP_MS', () => {
+    assert.equal(INTERLUDE_GAP_MS, 4000);
+
+    const intro = computeLyricsFrame(sampleSyllableDoc, 2.0);
+    assert.equal(intro.primaryIndex, -1);
+    assert.equal(intro.interlude.active, true);
+    assert.equal(intro.interlude.anchorIndex, -1);
+    assert.equal(intro.interlude.durationMs, 6000);
+    assert.equal(intro.interlude.remainingMs, 4000);
+    assert.ok(intro.interlude.progress > 0 && intro.interlude.progress < 1);
+
+    const gapInterlude = computeLyricsFrame(sampleSyllableDoc, 14.0);
+    assert.equal(gapInterlude.interlude.active, true);
+    assert.equal(gapInterlude.interlude.anchorIndex, 1);
+    assert.equal(gapInterlude.interlude.durationMs, 6000);
+    assert.equal(gapInterlude.interlude.remainingMs, 3000);
+  });
+
+  it('computes high-contrast white breathing dots during interludes', () => {
+    const startDots = computeInterludeDotStates(0.05, 500);
+    const waveDots = computeInterludeDotStates(0.05, 1100);
+    const lateDots = computeInterludeDotStates(0.95, 5000);
+
+    assert.equal(startDots.length, 3);
+    startDots.forEach((dot) => {
+      assert.ok(dot.opacity >= 0.68 && dot.opacity <= 1);
+      assert.ok(dot.liftPx <= 0);
+    });
+    assert.notEqual(startDots[0].scale, waveDots[0].scale);
+    assert.equal(lateDots[0].opacity, 1);
+    assert.equal(lateDots[1].opacity, 1);
+  });
+
+  it('supports overlapping duet lines and background vocal syllable progress', () => {
+    const overlap = computeLyricsFrame(sampleSyllableDoc, 8.7);
+    assert.deepEqual(overlap.activeIndices, [0, 1]);
+    assert.equal(overlap.primaryIndex, 1);
+
+    const line0 = overlap.activeSyllables.get(0);
+    assert.ok(line0);
+    assert.equal(line0.syllables[0].progress, 1);
+    assert.equal(line0.syllables[0].lift, 1);
+    assert.ok(line0.syllables[2].progress > 0 && line0.syllables[2].progress < 1);
+    assert.ok(line0.syllables[2].lift > 0 && line0.syllables[2].lift < 1);
+    assert.ok(line0.bgVocals[0].syllables[0].progress > 0);
+  });
+
+  it('applies positive and negative offset_ms consistently', () => {
+    const shiftedEarly = computeLyricsFrame({ ...sampleSyllableDoc, offset_ms: 1000 }, 5.5);
+    assert.equal(shiftedEarly.effectiveMs, 6500);
+    assert.deepEqual(shiftedEarly.activeIndices, [0]);
+
+    const shiftedLate = computeLyricsFrame({ ...sampleSyllableDoc, offset_ms: -1000 }, 6.5);
+    assert.equal(shiftedLate.effectiveMs, 5500);
+    assert.deepEqual(shiftedLate.activeIndices, []);
+  });
+
+  it('handles unsynced plain-text lyrics without active lines or interlude', () => {
+    const plainDoc = {
+      song_id: 2,
+      status: 'found',
+      source: 'upload',
+      format: 'plain',
+      is_synced: false,
+      is_syllable: false,
+      offset_ms: 0,
+      lines: [
+        { start_ms: null, end_ms: null, text: '第一行' },
+        { start_ms: null, end_ms: null, text: '第二行' },
+      ],
+    };
+    const frame = computeLyricsFrame(plainDoc, 12.0);
+    assert.equal(frame.isSynced, false);
+    assert.deepEqual(frame.activeIndices, []);
+    assert.equal(frame.interlude.active, false);
+  });
+});
+
+describe('formatOffsetLabel', () => {
+  it('formats zero, positive, and negative offsets clearly', () => {
+    assert.equal(formatOffsetLabel(0), '0.0s');
+    assert.equal(formatOffsetLabel(200), '+0.2s（提前）');
+    assert.equal(formatOffsetLabel(-350), '-0.4s（延后）');
+  });
+});

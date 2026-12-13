@@ -17,6 +17,7 @@ import { state, subscribe } from './state.js';
 import { applySeedColor, applyThemeMode, initTheme } from './theme.js';
 import { FALLBACK_COVER, formatDuration, statusMeta } from './utils.js';
 import { mountAdminView, renderAdminActiveSubTab, renderAdminSummary } from './views/adminView.js';
+import { initAdminLyricsDialog } from './views/adminLyricsDialog.js';
 import { mountLibraryView, renderLibraryList } from './views/libraryView.js';
 import { mountQueueView, renderQueueList } from './views/queueView.js';
 import { mountRequestView, renderRequestRecentList } from './views/requestView.js';
@@ -64,6 +65,8 @@ const videoDlBtn = document.getElementById('video-dl-btn');
 const errorDialog = document.getElementById('error-dialog');
 const errorDialogContent = document.getElementById('error-dialog-content');
 const errorCloseBtn = document.getElementById('error-close-btn');
+const adminLyricsDialogEl = document.getElementById('admin-lyrics-dialog');
+const adminLyricsController = initAdminLyricsDialog(adminLyricsDialogEl);
 
 let rejectingSongId = null;
 let seekingDrag = false;
@@ -244,6 +247,7 @@ const viewCallbacks = {
   onPlaySong: openPlaySong,
   onOpenRejectDialog: openRejectDialog,
   onOpenErrorDialog: openErrorDialog,
+  onOpenLyricsDialog: (song) => adminLyricsController.open(song),
 };
 
 function renderActiveView() {

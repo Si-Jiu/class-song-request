@@ -300,7 +300,28 @@ function renderPendingTab(body, { onOpenRejectDialog }) {
   });
 }
 
-function renderManageTab(body, { onPlaySong, onOpenErrorDialog }) {
+function renderLyricsBadge(song) {
+  if (song.status !== 'completed') return '';
+  const st = song.lyrics_status || 'none';
+  if (st === 'none') {
+    return '<span class="lyrics-admin-badge is-none">未配歌词</span>';
+  }
+  const srcMap = {
+    qq: 'QQ',
+    netease: '网易',
+    kugou: '酷狗',
+    lrclib: 'LRCLIB',
+    upload: '本地',
+  };
+  const src = srcMap[song.lyrics_source] || song.lyrics_source || '';
+  if (st === 'instrumental') {
+    return `<span class="lyrics-admin-badge is-found">纯音乐${src ? ` · ${escapeHtml(src)}` : ''}</span>`;
+  }
+  const kind = song.lyrics_is_syllable ? '逐字' : song.lyrics_is_synced ? '逐行' : '文本';
+  return `<span class="lyrics-admin-badge is-found">${kind}${src ? ` · ${escapeHtml(src)}` : ''}</span>`;
+}
+
+function renderManageTab(body, { onPlaySong, onOpenErrorDialog, onOpenLyricsDialog }) {
   const nonPending = state.songs.filter((s) => s.status !== 'pending');
 
   if (nonPending.length === 0) {
@@ -344,6 +365,7 @@ function renderManageTab(body, { onPlaySong, onOpenErrorDialog }) {
                   <span>格式：${escapeHtml(formatLabel(song.format))}</span>
                   ${size ? `<span>${escapeHtml(size)}</span>` : ''}
                   <span>${escapeHtml(formatRelativeTime(song.created_at))}</span>
+                  ${renderLyricsBadge(song)}
                 </div>
                 ${song.reject_reason ? `
                   <div class="song-reject-note">
@@ -369,6 +391,7 @@ function renderManageTab(body, { onPlaySong, onOpenErrorDialog }) {
             <div class="song-actions-row">
               ${song.status === 'completed' ? `
                 <mdui-button variant="tonal" icon="play_arrow" data-play-song-id="${song.id}">试听</mdui-button>
+                <mdui-button variant="tonal" icon="lyrics--outlined" data-lyrics-song-id="${song.id}">歌词管理</mdui-button>
                 <mdui-button variant="outlined" icon="download" href="/api/songs/${song.id}/file?download=1">下载</mdui-button>
               ` : ''}
               ${song.status === 'failed' && song.error_message ? `
@@ -399,6 +422,14 @@ function renderManageTab(body, { onPlaySong, onOpenErrorDialog }) {
       const id = Number(btn.dataset.playSongId);
       const song = state.songs.find((s) => s.id === id);
       if (song) onPlaySong(song);
+    });
+  });
+
+  body.querySelectorAll('[data-lyrics-song-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = Number(btn.dataset.lyricsSongId);
+      const song = state.songs.find((s) => s.id === id);
+      if (song) onOpenLyricsDialog?.(song);
     });
   });
 
@@ -518,6 +549,14 @@ function renderSettingsTab(body) {
           <mdui-switch id="set-public-preview" ${s.public_preview ? 'checked' : ''}></mdui-switch>
         </div>
 
+        <div class="switch-row">
+          <div>
+            <div class="switch-label-title">下载完成后自动匹配歌词</div>
+            <div class="switch-label-desc">关闭后仅由管理员在后台手动搜索或导入本地歌词</div>
+          </div>
+          <mdui-switch id="set-auto-fetch-lyrics" ${s.auto_fetch_lyrics !== false ? 'checked' : ''}></mdui-switch>
+        </div>
+
         <div class="submit-row" style="justify-content: flex-end;">
           <mdui-button id="save-settings-btn" type="submit" variant="filled" icon="save">保存设置</mdui-button>
         </div>
@@ -559,6 +598,7 @@ function renderSettingsTab(body) {
     const maxDuration = Number(body.querySelector('#set-max-duration').value || 600);
     const allowSubmissions = Boolean(body.querySelector('#set-allow-submissions').checked);
     const publicPreview = Boolean(body.querySelector('#set-public-preview').checked);
+    const autoFetchLyrics = Boolean(body.querySelector('#set-auto-fetch-lyrics').checked);
 
     if (!className) {
       snackbar({ message: '班级点歌台名称不能为空', placement: 'top' });
@@ -576,6 +616,7 @@ function renderSettingsTab(body) {
         max_duration_sec: Math.max(0, Math.min(7200, Math.floor(maxDuration || 0))),
         allow_submissions: allowSubmissions,
         public_preview: publicPreview,
+        auto_fetch_lyrics: autoFetchLyrics,
       });
       snackbar({ message: '系统设置已保存并实时同步', placement: 'top' });
     } catch (err) {

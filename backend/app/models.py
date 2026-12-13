@@ -72,6 +72,7 @@ class SettingsUpdateRequest(BaseModel):
     max_duration_sec: Optional[int] = Field(default=None, ge=0, le=7200)
     public_preview: Optional[bool] = None
     allow_submissions: Optional[bool] = None
+    auto_fetch_lyrics: Optional[bool] = None
 
     @field_validator("class_name")
     @classmethod
@@ -89,3 +90,20 @@ class SettingsUpdateRequest(BaseModel):
         if v is None:
             return None
         return v.strip()
+
+
+class LyricsSaveRequest(BaseModel):
+    provider: Optional[Literal["qq", "netease", "kugou", "lrclib"]] = None
+    candidate_id: Optional[str] = Field(default=None, max_length=256)
+    title: str = Field(default="", max_length=200)
+    artist: str = Field(default="", max_length=120)
+    duration_ms: Optional[int] = Field(default=None, ge=0, le=86400000)
+    raw_text: Optional[str] = Field(default=None, max_length=524288)
+    raw_base64: Optional[str] = Field(default=None, max_length=720000)
+    filename: str = Field(default="", max_length=256)
+    format_hint: Literal["auto", "ttml", "yrc", "qrc", "krc", "lyricify", "lrc", "plain"] = "auto"
+    offset_ms: int = Field(default=0, ge=-30000, le=30000)
+
+
+class LyricsOffsetRequest(BaseModel):
+    offset_ms: int = Field(..., ge=-30000, le=30000)

@@ -91,10 +91,23 @@ body {
 
 /* Supporting Playlist Drawer */
 #playlist-drawer {
-  --mdui-comp-navigation-drawer-width: 360px;
-  width: min(360px, 88vw);
+  --z-index: 2200;
+}
+
+#playlist-drawer:not([modal]):not([mobile]) {
+  width: 360px;
+}
+
+#playlist-drawer::part(panel) {
   background-color: rgb(var(--mdui-color-surface-container-low));
   border-left: 1px solid rgba(var(--mdui-color-outline-variant), 0.55);
+  box-sizing: border-box;
+}
+
+#playlist-drawer[modal]:not([modal='false' i])::part(panel),
+#playlist-drawer[mobile]::part(panel) {
+  width: min(360px, 88vw);
+  max-width: 88vw;
 }
 
 .playlist-drawer-inner {
@@ -103,6 +116,7 @@ body {
   height: 100%;
   overflow: hidden;
   box-sizing: border-box;
+  color: rgb(var(--mdui-color-on-surface));
 }
 
 .playlist-header {
@@ -327,7 +341,7 @@ mdui-list-item[active] .track-title {
 }
 
 @media (min-width: 840px) {
-  .playlist-mobile-close {
+  #playlist-drawer:not([modal]):not([mobile]) .playlist-mobile-close {
     display: none;
   }
 }

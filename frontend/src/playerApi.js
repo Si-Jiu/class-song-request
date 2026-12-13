@@ -56,6 +56,14 @@ export async function fetchPlayerInitialData() {
 }
 
 /**
+ * Read stored lyrics for a song strictly from local backend SQLite cache.
+ */
+export async function fetchSongLyrics(songId) {
+  const res = await fetchJson(`/api/songs/${songId}/lyrics`);
+  return res?.lyrics || null;
+}
+
+/**
  * Subscribe to the SSE event stream for real-time library and settings updates.
  */
 export function connectPlayerEvents({
@@ -63,6 +71,7 @@ export function connectPlayerEvents({
   onSongEvent,
   onSongDeleted,
   onSettingsUpdated,
+  onLyricsUpdated,
   onReconnect,
 } = {}) {
   let activeEventSource = null;
@@ -124,6 +133,17 @@ export function connectPlayerEvents({
         const payload = JSON.parse(event.data);
         if (payload?.settings) {
           onSettingsUpdated?.(payload.settings);
+        }
+      } catch {
+        // ignore malformed payload
+      }
+    });
+
+    es.addEventListener('song_lyrics_updated', (event) => {
+      try {
+        const payload = JSON.parse(event.data);
+        if (payload?.song_id != null) {
+          onLyricsUpdated?.(payload);
         }
       } catch {
         // ignore malformed payload

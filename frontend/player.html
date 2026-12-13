@@ -7,6 +7,7 @@
     <title>班级纯播放器</title>
   </head>
   <body>
+    <div id="lyrics-backdrop" aria-hidden="true"></div>
     <mdui-layout full-height id="player-layout">
       <!-- Top App Bar -->
       <mdui-top-app-bar scroll-behavior="elevate" id="player-top-bar">
@@ -84,6 +85,15 @@
             id="fullscreen-btn"
             icon="fullscreen"
             aria-label="切换全屏"
+          ></mdui-button-icon>
+        </mdui-tooltip>
+
+        <mdui-tooltip id="lyrics-toggle-tooltip" content="沉浸歌词 (G)">
+          <mdui-button-icon
+            id="lyrics-toggle-btn"
+            variant="tonal"
+            icon="lyrics"
+            aria-label="切换沉浸歌词"
           ></mdui-button-icon>
         </mdui-tooltip>
 
@@ -186,150 +196,156 @@
           </mdui-card>
 
           <mdui-card id="stage-player" variant="elevated" class="stage-card">
-            <div class="stage-media-area">
-              <div id="audio-art-wrap" class="artwork-wrap">
-                <img
-                  id="stage-cover"
-                  class="artwork-img"
-                  src=""
-                  alt="曲目封面"
-                  referrerpolicy="no-referrer"
-                />
-                <span id="stage-format-badge" class="media-format-badge">MP3</span>
+            <div class="stage-player-pane">
+              <div class="stage-hero-group">
+                <div class="stage-media-area">
+                  <div id="audio-art-wrap" class="artwork-wrap">
+                    <img
+                      id="stage-cover"
+                      class="artwork-img"
+                      src=""
+                      alt="曲目封面"
+                      referrerpolicy="no-referrer"
+                    />
+                    <span id="stage-format-badge" class="media-format-badge">MP3</span>
+                  </div>
+
+                  <div id="video-stage-wrap" class="video-wrap hidden">
+                    <video
+                      id="video-engine"
+                      class="video-player"
+                      preload="metadata"
+                      playsinline
+                    ></video>
+                    <div class="video-overlay-actions">
+                      <mdui-tooltip content="画中画">
+                        <mdui-button-icon
+                          id="video-pip-btn"
+                          variant="filled"
+                          icon="picture_in_picture_alt"
+                          aria-label="画中画"
+                        ></mdui-button-icon>
+                      </mdui-tooltip>
+                      <mdui-tooltip content="视频全屏">
+                        <mdui-button-icon
+                          id="video-fullscreen-btn"
+                          variant="filled"
+                          icon="open_in_full"
+                          aria-label="视频全屏"
+                        ></mdui-button-icon>
+                      </mdui-tooltip>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="stage-meta">
+                  <h1 id="stage-title" class="stage-title">加载曲库中...</h1>
+                  <div id="stage-meta-row" class="stage-meta-row"></div>
+                  <div id="stage-dedication" class="stage-dedication hidden"></div>
+                </div>
               </div>
 
-              <div id="video-stage-wrap" class="video-wrap hidden">
-                <video
-                  id="video-engine"
-                  class="video-player"
-                  preload="metadata"
-                  playsinline
-                ></video>
-                <div class="video-overlay-actions">
-                  <mdui-tooltip content="画中画">
+              <div id="buffering-wrap" class="buffering-wrap hidden">
+                <mdui-linear-progress></mdui-linear-progress>
+              </div>
+
+              <div class="stage-seek-section">
+                <mdui-slider id="seek-slider" min="0" max="1000" value="0" disabled></mdui-slider>
+                <div class="time-row">
+                  <span id="time-current">0:00</span>
+                  <span id="time-total">0:00</span>
+                </div>
+              </div>
+
+              <div class="stage-transport">
+                <mdui-tooltip id="mode-tooltip" content="列表循环 (L)">
+                  <mdui-button-icon
+                    id="mode-btn"
+                    icon="repeat"
+                    aria-label="切换播放模式"
+                  ></mdui-button-icon>
+                </mdui-tooltip>
+
+                <mdui-tooltip content="上一首 (P)">
+                  <mdui-button-icon
+                    id="prev-btn"
+                    variant="tonal"
+                    icon="skip_previous"
+                    aria-label="上一首"
+                  ></mdui-button-icon>
+                </mdui-tooltip>
+
+                <mdui-tooltip id="play-tooltip" content="播放 / 暂停 (Space)">
+                  <mdui-fab
+                    id="play-fab"
+                    size="large"
+                    variant="primary"
+                    icon="play_arrow"
+                    aria-label="播放或暂停"
+                  ></mdui-fab>
+                </mdui-tooltip>
+
+                <mdui-tooltip content="下一首 (N)">
+                  <mdui-button-icon
+                    id="next-btn"
+                    variant="tonal"
+                    icon="skip_next"
+                    aria-label="下一首"
+                  ></mdui-button-icon>
+                </mdui-tooltip>
+
+                <mdui-dropdown placement="top-end">
+                  <mdui-button
+                    slot="trigger"
+                    id="speed-btn"
+                    variant="text"
+                    class="speed-btn"
+                    aria-label="播放倍速"
+                  >
+                    1.0x
+                  </mdui-button>
+                  <mdui-menu id="speed-menu" selects="single" value="1">
+                    <mdui-menu-item value="0.75">0.75x</mdui-menu-item>
+                    <mdui-menu-item value="1">1.0x（正常）</mdui-menu-item>
+                    <mdui-menu-item value="1.25">1.25x</mdui-menu-item>
+                    <mdui-menu-item value="1.5">1.5x</mdui-menu-item>
+                    <mdui-menu-item value="2">2.0x</mdui-menu-item>
+                  </mdui-menu>
+                </mdui-dropdown>
+              </div>
+
+              <div class="stage-utility-row">
+                <div class="volume-group">
+                  <mdui-tooltip id="mute-tooltip" content="静音 (M)">
                     <mdui-button-icon
-                      id="video-pip-btn"
-                      variant="filled"
-                      icon="picture_in_picture_alt"
-                      aria-label="画中画"
+                      id="mute-btn"
+                      icon="volume_up"
+                      aria-label="静音或取消静音"
                     ></mdui-button-icon>
                   </mdui-tooltip>
-                  <mdui-tooltip content="视频全屏">
+                  <mdui-slider
+                    id="volume-slider"
+                    min="0"
+                    max="100"
+                    value="85"
+                    class="volume-slider"
+                  ></mdui-slider>
+                </div>
+
+                <div class="utility-right">
+                  <span id="track-index-label" class="track-index-label">- / -</span>
+                  <mdui-tooltip content="保存当前文件">
                     <mdui-button-icon
-                      id="video-fullscreen-btn"
-                      variant="filled"
-                      icon="open_in_full"
-                      aria-label="视频全屏"
+                      id="download-btn"
+                      icon="download"
+                      aria-label="保存当前文件"
                     ></mdui-button-icon>
                   </mdui-tooltip>
                 </div>
               </div>
             </div>
 
-            <div class="stage-meta">
-              <h1 id="stage-title" class="stage-title">加载曲库中...</h1>
-              <div id="stage-meta-row" class="stage-meta-row"></div>
-              <div id="stage-dedication" class="stage-dedication hidden"></div>
-            </div>
-
-            <div id="buffering-wrap" class="buffering-wrap hidden">
-              <mdui-linear-progress></mdui-linear-progress>
-            </div>
-
-            <div class="stage-seek-section">
-              <mdui-slider id="seek-slider" min="0" max="1000" value="0" disabled></mdui-slider>
-              <div class="time-row">
-                <span id="time-current">0:00</span>
-                <span id="time-total">0:00</span>
-              </div>
-            </div>
-
-            <div class="stage-transport">
-              <mdui-tooltip id="mode-tooltip" content="列表循环 (L)">
-                <mdui-button-icon
-                  id="mode-btn"
-                  icon="repeat"
-                  aria-label="切换播放模式"
-                ></mdui-button-icon>
-              </mdui-tooltip>
-
-              <mdui-tooltip content="上一首 (P)">
-                <mdui-button-icon
-                  id="prev-btn"
-                  variant="tonal"
-                  icon="skip_previous"
-                  aria-label="上一首"
-                ></mdui-button-icon>
-              </mdui-tooltip>
-
-              <mdui-tooltip id="play-tooltip" content="播放 / 暂停 (Space)">
-                <mdui-fab
-                  id="play-fab"
-                  size="large"
-                  variant="primary"
-                  icon="play_arrow"
-                  aria-label="播放或暂停"
-                ></mdui-fab>
-              </mdui-tooltip>
-
-              <mdui-tooltip content="下一首 (N)">
-                <mdui-button-icon
-                  id="next-btn"
-                  variant="tonal"
-                  icon="skip_next"
-                  aria-label="下一首"
-                ></mdui-button-icon>
-              </mdui-tooltip>
-
-              <mdui-dropdown placement="top-end">
-                <mdui-button
-                  slot="trigger"
-                  id="speed-btn"
-                  variant="text"
-                  class="speed-btn"
-                  aria-label="播放倍速"
-                >
-                  1.0x
-                </mdui-button>
-                <mdui-menu id="speed-menu" selects="single" value="1">
-                  <mdui-menu-item value="0.75">0.75x</mdui-menu-item>
-                  <mdui-menu-item value="1">1.0x（正常）</mdui-menu-item>
-                  <mdui-menu-item value="1.25">1.25x</mdui-menu-item>
-                  <mdui-menu-item value="1.5">1.5x</mdui-menu-item>
-                  <mdui-menu-item value="2">2.0x</mdui-menu-item>
-                </mdui-menu>
-              </mdui-dropdown>
-            </div>
-
-            <div class="stage-utility-row">
-              <div class="volume-group">
-                <mdui-tooltip id="mute-tooltip" content="静音 (M)">
-                  <mdui-button-icon
-                    id="mute-btn"
-                    icon="volume_up"
-                    aria-label="静音或取消静音"
-                  ></mdui-button-icon>
-                </mdui-tooltip>
-                <mdui-slider
-                  id="volume-slider"
-                  min="0"
-                  max="100"
-                  value="85"
-                  class="volume-slider"
-                ></mdui-slider>
-              </div>
-
-              <div class="utility-right">
-                <span id="track-index-label" class="track-index-label">- / -</span>
-                <mdui-tooltip content="保存当前文件">
-                  <mdui-button-icon
-                    id="download-btn"
-                    icon="download"
-                    aria-label="保存当前文件"
-                  ></mdui-button-icon>
-                </mdui-tooltip>
-              </div>
-            </div>
+            <div id="lyrics-stage-pane" class="stage-lyrics-pane"></div>
           </mdui-card>
         </div>
       </mdui-layout-main>
@@ -365,6 +381,10 @@
         <div class="shortcut-row">
           <span class="shortcut-keys"><kbd>F</kbd></span>
           <span class="shortcut-desc">全屏显示</span>
+        </div>
+        <div class="shortcut-row">
+          <span class="shortcut-keys"><kbd>G</kbd></span>
+          <span class="shortcut-desc">切换沉浸歌词模式</span>
         </div>
         <div class="shortcut-row">
           <span class="shortcut-keys"><kbd>Q</kbd></span>

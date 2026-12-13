@@ -6,9 +6,17 @@ import 'material-icons/iconfont/outlined.css';
 import 'mdui/mdui.css';
 import 'mdui';
 import './styles/player.css';
+import './styles/lyrics.css';
 
 import { snackbar } from 'mdui/functions/snackbar.js';
-import { connectPlayerEvents, fetchCompletedSongs, fetchPlayerInitialData } from './playerApi.js';
+import { createLyricsBackdrop } from './lyrics/lyricsBackdrop.js';
+import { createLyricsStage } from './lyrics/lyricsStage.js';
+import {
+  connectPlayerEvents,
+  fetchCompletedSongs,
+  fetchPlayerInitialData,
+  fetchSongLyrics,
+} from './playerApi.js';
 import {
   filterAndSortSongs,
   isVideoSong,
@@ -36,6 +44,7 @@ const STORAGE_KEYS = {
   speed: 'class_jukebox_player_speed',
   sort: 'class_jukebox_player_sort',
   lastSongId: 'class_jukebox_player_last_song_id',
+  lyricsMode: 'class_jukebox_player_lyrics_mode',
 };
 
 // Top App Bar & Theme Controls
@@ -48,7 +57,11 @@ const themeBtnEl = document.getElementById('player-theme-btn');
 const shortcutsBtnEl = document.getElementById('shortcuts-btn');
 const fullscreenBtnEl = document.getElementById('fullscreen-btn');
 const fullscreenTooltipEl = document.getElementById('fullscreen-tooltip');
+const lyricsToggleBtnEl = document.getElementById('lyrics-toggle-btn');
+const lyricsToggleTooltipEl = document.getElementById('lyrics-toggle-tooltip');
 const playlistToggleBtnEl = document.getElementById('playlist-toggle-btn');
+const lyricsBackdropEl = document.getElementById('lyrics-backdrop');
+const lyricsStagePaneEl = document.getElementById('lyrics-stage-pane');
 
 // Playlist Drawer Elements
 const playlistDrawerEl = document.getElementById('playlist-drawer');
@@ -126,7 +139,15 @@ const playerState = {
   isPlaying: false,
   consecutiveErrors: 0,
   initialLoaded: false,
+  lyricsEnabled: loadSavedLyricsMode(),
+  lyricsRequestSeq: 0,
+  currentLyrics: null,
 };
+
+function loadSavedLyricsMode() {
+  const saved = localStorage.getItem(STORAGE_KEYS.lyricsMode);
+  return saved === 'off' ? false : true;
+}
 
 function loadSavedVolume() {
   const raw = Number(localStorage.getItem(STORAGE_KEYS.volume));
@@ -235,12 +256,138 @@ function syncSseBadge(status) {
   }
 }
 
+// Lyrics Backdrop & Stage Initialization
+const lyricsBackdrop = createLyricsBackdrop(lyricsBackdropEl);
+const lyricsStage = createLyricsStage(lyricsStagePaneEl, {
+  onSeek: (targetSeconds) => {
+    if (!playerState.currentSong || !canAccessMedia()) return;
+    const media = getActiveMedia();
+    const dur = getActiveDuration();
+    if (!media.getAttribute('src')) return;
+    const clamped = dur > 0 ? Math.max(0, Math.min(dur, targetSeconds)) : Math.max(0, targetSeconds);
+    media.currentTime = clamped;
+    timeCurrentEl.textContent = formatDuration(clamped) || '0:00';
+    if (dur > 0) {
+      seekSliderEl.value = Math.round((clamped / dur) * 1000);
+    }
+    lyricsStage.syncNow(clamped);
+    if (media.paused) {
+      media.play().catch(() => {});
+    }
+  },
+});
+lyricsStage.setMediaProvider(() => getActiveMedia());
+
+let drawerModeSeq = 0;
+
+function waitForDrawerClosed(el, timeoutMs = 420) {
+  return new Promise((resolve) => {
+    let finished = false;
+    let timerId = null;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      if (timerId !== null) clearTimeout(timerId);
+      el.removeEventListener('closed', done);
+      resolve();
+    };
+    el.addEventListener('closed', done, { once: true });
+    timerId = setTimeout(done, timeoutMs);
+  });
+}
+
+async function setPlaylistDrawerMode({ modal, open }) {
+  const seq = ++drawerModeSeq;
+  const targetModal = Boolean(modal);
+  const targetOpen = Boolean(open);
+
+  if (Boolean(playlistDrawerEl.modal) === targetModal) {
+    playlistDrawerEl.open = targetOpen;
+    syncDrawerToggleBtn();
+    return;
+  }
+
+  if (playlistDrawerEl.open) {
+    const closedPromise = waitForDrawerClosed(playlistDrawerEl);
+    playlistDrawerEl.open = false;
+    syncDrawerToggleBtn();
+    await closedPromise;
+    if (seq !== drawerModeSeq) return;
+  }
+
+  playlistDrawerEl.modal = targetModal;
+  await playlistDrawerEl.updateComplete;
+  if (seq !== drawerModeSeq) return;
+
+  playlistDrawerEl.open = targetOpen;
+  syncDrawerToggleBtn();
+}
+
+function applyLyricsLayoutMode(enabled, { syncDrawer = true } = {}) {
+  const hasSong = Boolean(playerState.currentSong);
+  const active = Boolean(enabled && hasSong);
+  const isVideo = isVideoSong(playerState.currentSong);
+
+  document.body.classList.toggle('is-immersive-lyrics', active);
+  document.body.classList.toggle('is-video-mode', Boolean(active && isVideo));
+
+  lyricsBackdrop.setActive(active);
+  lyricsStage.setVisible(active);
+
+  lyricsToggleBtnEl.variant = playerState.lyricsEnabled ? 'tonal' : 'standard';
+  lyricsToggleBtnEl.icon = playerState.lyricsEnabled ? 'lyrics' : 'lyrics--outlined';
+  lyricsToggleTooltipEl.content = playerState.lyricsEnabled ? '收起歌词 (G)' : '沉浸歌词 (G)';
+
+  if (syncDrawer) {
+    if (active) {
+      setPlaylistDrawerMode({ modal: true, open: false });
+    } else {
+      setPlaylistDrawerMode({ modal: false, open: window.innerWidth >= 840 });
+    }
+  }
+}
+
+function toggleLyricsMode() {
+  playerState.lyricsEnabled = !playerState.lyricsEnabled;
+  localStorage.setItem(STORAGE_KEYS.lyricsMode, playerState.lyricsEnabled ? 'on' : 'off');
+  applyLyricsLayoutMode(playerState.lyricsEnabled, { syncDrawer: true });
+}
+
+lyricsToggleBtnEl.addEventListener('click', toggleLyricsMode);
+
+async function loadLyricsForSong(song) {
+  const seq = ++playerState.lyricsRequestSeq;
+  if (!song) {
+    playerState.currentLyrics = null;
+    lyricsStage.setLyrics(null);
+    return;
+  }
+
+  lyricsStage.setLoading(true);
+  try {
+    const doc = await fetchSongLyrics(song.id);
+    if (seq !== playerState.lyricsRequestSeq || playerState.currentSong?.id !== song.id) {
+      return;
+    }
+    playerState.currentLyrics = doc;
+    lyricsStage.setLyrics(doc);
+  } catch {
+    if (seq !== playerState.lyricsRequestSeq || playerState.currentSong?.id !== song.id) {
+      return;
+    }
+    playerState.currentLyrics = null;
+    lyricsStage.setLyrics(null);
+  }
+}
+
 // Drawer Setup
 function syncDrawerToggleBtn() {
   playlistToggleBtnEl.variant = playlistDrawerEl.open ? 'tonal' : 'standard';
 }
 
-playlistDrawerEl.open = window.innerWidth >= 840;
+applyLyricsLayoutMode(false, { syncDrawer: false });
+playlistDrawerEl.modal = Boolean(playerState.lyricsEnabled);
+playlistDrawerEl.open = window.innerWidth >= 840 && !playerState.lyricsEnabled;
 syncDrawerToggleBtn();
 
 playlistToggleBtnEl.addEventListener('click', () => {
@@ -490,6 +637,8 @@ function updatePlaybackUIState(playing) {
   playFabEl.icon = playing ? 'pause' : 'play_arrow';
   playTooltipEl.content = playing ? '暂停 (Space)' : '播放 (Space)';
   audioArtWrapEl.classList.toggle('is-playing', playing);
+  lyricsBackdrop.setPlaying(playing);
+  lyricsStage.setPlaying(playing);
   syncPlaylistActiveHighlight();
   updateMediaSessionPlaybackState(playing);
 }
@@ -506,6 +655,11 @@ function enterEmptyStage() {
   updatePlaybackUIState(false);
   stagePlayerEl.classList.add('hidden');
   stageEmptyEl.classList.remove('hidden');
+  playerState.lyricsRequestSeq += 1;
+  playerState.currentLyrics = null;
+  lyricsStage.setLyrics(null);
+  lyricsBackdrop.setCover('');
+  applyLyricsLayoutMode(false, { syncDrawer: true });
   seekSliderEl.value = 0;
   seekSliderEl.disabled = true;
   timeCurrentEl.textContent = '0:00';
@@ -534,6 +688,7 @@ function loadSong(song, { autoplay = false, pushHistory = true } = {}) {
     }
   }
 
+  const hadSong = Boolean(playerState.currentSong);
   playerState.currentSong = song;
   playerState.consecutiveErrors = 0;
   localStorage.setItem(STORAGE_KEYS.lastSongId, String(song.id));
@@ -541,6 +696,9 @@ function loadSong(song, { autoplay = false, pushHistory = true } = {}) {
   stageEmptyEl.classList.add('hidden');
   stagePlayerEl.classList.remove('hidden');
   renderStageMetadata(song);
+  lyricsBackdrop.setCover(song.thumbnail || FALLBACK_COVER);
+  applyLyricsLayoutMode(playerState.lyricsEnabled, { syncDrawer: !hadSong });
+  loadLyricsForSong(song);
 
   const isVideo = isVideoSong(song);
   audioArtWrapEl.classList.toggle('hidden', isVideo);
@@ -670,6 +828,7 @@ function seekBy(deltaSeconds) {
   media.currentTime = target;
   timeCurrentEl.textContent = formatDuration(target) || '0:00';
   seekSliderEl.value = Math.round((target / dur) * 1000);
+  lyricsStage.syncNow(target);
 }
 
 // Bind Media Engine Events (Audio & Video)
@@ -722,6 +881,11 @@ function bindMediaEvents(el) {
     if (dur > 0) {
       timeTotalEl.textContent = formatDuration(dur) || '0:00';
     }
+  });
+
+  el.addEventListener('seeked', (event) => {
+    if (event.currentTarget !== getActiveMedia()) return;
+    lyricsStage.syncNow(el.currentTime || 0);
   });
 
   el.addEventListener('ended', (event) => {
@@ -778,6 +942,7 @@ seekSliderEl.addEventListener('change', () => {
     const targetSec = (Number(seekSliderEl.value || 0) / 1000) * dur;
     media.currentTime = targetSec;
     timeCurrentEl.textContent = formatDuration(targetSec) || '0:00';
+    lyricsStage.syncNow(targetSec);
   }
   playerState.isSeeking = false;
 });
@@ -1022,6 +1187,9 @@ document.addEventListener('keydown', (event) => {
   } else if (key === 'f') {
     event.preventDefault();
     togglePageFullscreen();
+  } else if (key === 'g') {
+    event.preventDefault();
+    toggleLyricsMode();
   } else if (key === 'q') {
     event.preventDefault();
     playlistDrawerEl.open = !playlistDrawerEl.open;
@@ -1175,6 +1343,11 @@ fetchPlayerInitialData()
       onSongEvent: handleSongEvent,
       onSongDeleted: handleSongDeleted,
       onSettingsUpdated: handleSettingsUpdated,
+      onLyricsUpdated: (payload) => {
+        if (playerState.currentSong && Number(payload?.song_id) === playerState.currentSong.id) {
+          loadLyricsForSong(playerState.currentSong);
+        }
+      },
       onReconnect: () => {
         fetchPlayerInitialData()
           .then(({ settings, isAdmin, songs }) => {

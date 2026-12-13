@@ -1,0 +1,644 @@
+/* Apple Music Inspired Immersive Syllable Lyrics Stage */
+
+.am-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  background: #0d1218;
+}
+
+.am-backdrop.is-active {
+  opacity: 1;
+}
+
+.am-backdrop-base {
+  position: absolute;
+  inset: -15%;
+  background:
+    radial-gradient(circle at 22% 28%, rgba(var(--mdui-color-primary), 0.55) 0%, transparent 55%),
+    radial-gradient(circle at 78% 72%, rgba(var(--mdui-color-tertiary, 103, 80, 164), 0.45) 0%, transparent 55%),
+    linear-gradient(145deg, #0b1017 0%, #161b24 100%);
+}
+
+.am-backdrop-layer {
+  position: absolute;
+  inset: -18%;
+  width: 136%;
+  height: 136%;
+  object-fit: cover;
+  filter: blur(72px) saturate(1.45) brightness(0.68);
+  opacity: 0;
+  transform: translate3d(0, 0, 0) scale(1.12);
+  transition: opacity 700ms ease;
+  will-change: transform, opacity;
+}
+
+.am-backdrop-layer.is-visible {
+  opacity: 0.92;
+}
+
+.am-backdrop.is-active.is-playing .am-backdrop-layer-a {
+  animation: amBackdropDriftA 26s ease-in-out infinite alternate;
+}
+
+.am-backdrop.is-active.is-playing .am-backdrop-layer-b {
+  animation: amBackdropDriftB 32s ease-in-out infinite alternate;
+}
+
+.am-backdrop-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 30% 45%, rgba(0, 0, 0, 0.24) 0%, rgba(0, 0, 0, 0.58) 100%),
+    linear-gradient(180deg, rgba(6, 8, 12, 0.46) 0%, rgba(6, 8, 12, 0.26) 40%, rgba(6, 8, 12, 0.56) 100%);
+}
+
+@keyframes amBackdropDriftA {
+  0% {
+    transform: translate3d(-2%, -2%, 0) scale(1.14) rotate(0deg);
+  }
+  100% {
+    transform: translate3d(3%, 2%, 0) scale(1.22) rotate(6deg);
+  }
+}
+
+@keyframes amBackdropDriftB {
+  0% {
+    transform: translate3d(2%, 3%, 0) scale(1.16) rotate(0deg);
+  }
+  100% {
+    transform: translate3d(-3%, -2%, 0) scale(1.24) rotate(-5deg);
+  }
+}
+
+/* Immersive Chrome & Stage Layout */
+body.is-immersive-lyrics {
+  color: #ffffff;
+}
+
+body.is-immersive-lyrics #player-top-bar {
+  background-color: rgba(12, 16, 22, 0.42);
+  color: rgba(255, 255, 255, 0.94);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+body.is-immersive-lyrics #player-top-bar mdui-button-icon {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+body.is-immersive-lyrics .live-status {
+  background-color: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.88);
+}
+
+body.is-immersive-lyrics #player-main {
+  background-color: transparent;
+  overflow: hidden;
+  z-index: 1;
+}
+
+body.is-immersive-lyrics .stage-ambient-glow {
+  display: none;
+}
+
+body.is-immersive-lyrics .stage-shell {
+  padding: 18px clamp(18px, 3.5vw, 48px) 22px;
+  justify-content: center;
+}
+
+body.is-immersive-lyrics .stage-card {
+  max-width: 1260px;
+  height: min(760px, calc(100vh - 104px));
+  padding: 0;
+  background-color: transparent;
+  border: none;
+  box-shadow: none;
+  display: grid;
+  grid-template-columns: minmax(300px, 410px) minmax(0, 1fr);
+  gap: clamp(24px, 4vw, 60px);
+  align-items: center;
+}
+
+.stage-player-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.stage-hero-group {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+body.is-immersive-lyrics .stage-player-pane {
+  position: relative;
+  padding: 20px 22px;
+  border-radius: 28px;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.32);
+}
+
+body.is-immersive-lyrics .stage-player-pane::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgba(14, 18, 26, 0.34);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  pointer-events: none;
+  z-index: 0;
+}
+
+body.is-immersive-lyrics .stage-player-pane > * {
+  position: relative;
+}
+
+body.is-immersive-lyrics .artwork-wrap {
+  width: min(290px, 34vh, 100%);
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.45);
+}
+
+body.is-immersive-lyrics .stage-title {
+  color: #ffffff;
+}
+
+body.is-immersive-lyrics .stage-meta-row,
+body.is-immersive-lyrics .time-row,
+body.is-immersive-lyrics .track-index-label {
+  color: rgba(255, 255, 255, 0.74);
+}
+
+body.is-immersive-lyrics .meta-pill,
+body.is-immersive-lyrics .stage-dedication {
+  background-color: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.88);
+}
+
+body.is-immersive-lyrics .stage-dedication mdui-icon {
+  color: rgba(255, 255, 255, 0.92);
+}
+
+body.is-immersive-lyrics .stage-utility-row {
+  border-top-color: rgba(255, 255, 255, 0.14);
+}
+
+body.is-immersive-lyrics .stage-transport mdui-button-icon,
+body.is-immersive-lyrics .stage-transport mdui-button,
+body.is-immersive-lyrics .stage-utility-row mdui-button-icon {
+  color: rgba(255, 255, 255, 0.92);
+}
+
+/* Video companion mode keeps 16:9 video unobstructed */
+body.is-immersive-lyrics.is-video-mode .stage-card {
+  max-width: 1340px;
+  grid-template-columns: minmax(420px, 1.25fr) minmax(300px, 0.85fr);
+}
+
+body.is-immersive-lyrics.is-video-mode .video-wrap {
+  max-width: none;
+  max-height: 48vh;
+}
+
+/* Right Lyrics Column */
+.stage-lyrics-pane {
+  display: none;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+}
+
+body.is-immersive-lyrics .stage-lyrics-pane {
+  display: flex;
+  flex-direction: column;
+}
+
+.am-lyrics-stage {
+  --am-ink-active: #ffffff;
+  --am-ink-idle: rgba(255, 255, 255, 0.34);
+  --am-ink-sub: rgba(255, 255, 255, 0.62);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--am-ink-active);
+}
+
+.am-lyrics-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 12px 10px;
+  flex-shrink: 0;
+}
+
+.am-lyrics-badges,
+.am-lyrics-toggles {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.am-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.am-toggle-pill {
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.72);
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease;
+}
+
+.am-toggle-pill.is-on {
+  background: rgba(255, 255, 255, 0.9);
+  color: #11161d;
+  border-color: transparent;
+}
+
+.am-lyrics-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 24vh 14px 36vh;
+  scrollbar-width: none;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 12%,
+    #000 86%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 12%,
+    #000 86%,
+    transparent 100%
+  );
+}
+
+.am-lyrics-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+.am-lyrics-viewport.is-plain {
+  padding: 20px 14px 48px;
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 6%, #000 92%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 6%, #000 92%, transparent 100%);
+}
+
+.am-lyrics-list {
+  --am-line-gap: clamp(18px, 2.4vh, 26px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--am-line-gap);
+}
+
+.am-line {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 16px;
+  cursor: pointer;
+  transform-origin: left center;
+  transform: scale(0.955);
+  opacity: 0.44;
+  filter: blur(0.6px);
+  transition:
+    transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 300ms ease,
+    filter 300ms ease,
+    background-color 220ms ease;
+}
+
+.am-line.is-right {
+  align-items: flex-end;
+  text-align: right;
+  transform-origin: right center;
+}
+
+.am-line[data-dist='1'] {
+  opacity: 0.56;
+  filter: blur(0.35px);
+}
+
+.am-line[data-dist='2'] {
+  opacity: 0.38;
+  filter: blur(1.1px);
+}
+
+.am-line[data-dist='3'] {
+  opacity: 0.25;
+  filter: blur(1.8px);
+}
+
+.am-line[data-dist='4'] {
+  opacity: 0.16;
+  filter: blur(2.4px);
+}
+
+.am-line.is-past {
+  opacity: 0.28;
+}
+
+.am-line.is-active {
+  opacity: 1;
+  filter: blur(0px);
+  transform: scale(1);
+}
+
+.am-line.is-static {
+  cursor: default;
+  opacity: 0.92;
+  filter: none;
+  transform: none;
+}
+
+.am-lyrics-viewport:hover .am-line,
+.am-lyrics-viewport.is-browsing .am-line {
+  filter: blur(0px);
+  opacity: 0.72;
+}
+
+.am-lyrics-viewport:hover .am-line.is-active,
+.am-lyrics-viewport.is-browsing .am-line.is-active {
+  opacity: 1;
+}
+
+.am-line:hover:not(.is-static) {
+  background-color: rgba(255, 255, 255, 0.08);
+  opacity: 1 !important;
+}
+
+.am-line-main {
+  font-size: clamp(1.5rem, 2.5vw, 2.25rem);
+  line-height: 1.32;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: rgba(255, 255, 255, 0.42);
+  word-break: break-word;
+}
+
+body.is-video-mode .am-line-main {
+  font-size: clamp(1.25rem, 1.85vw, 1.75rem);
+}
+
+.am-line.is-active .am-line-main,
+.am-line.is-static .am-line-main {
+  color: #ffffff;
+}
+
+.am-syl {
+  display: inline-block;
+  white-space: pre-wrap;
+  background-image: linear-gradient(
+    90deg,
+    var(--am-ink-active) 0%,
+    var(--am-ink-active) var(--p, 0%),
+    var(--am-ink-idle) calc(var(--p, 0%) + 9%),
+    var(--am-ink-idle) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  transform: translate3d(0, var(--lift, 0px), 0) scale(calc(1 + var(--glow, 0) * 0.035));
+  filter: drop-shadow(0 0 calc(var(--glow, 0) * 12px) rgba(255, 255, 255, 0.55));
+  will-change: transform;
+}
+
+.am-line-trans,
+.am-line-romaji {
+  font-size: clamp(0.95rem, 1.25vw, 1.15rem);
+  line-height: 1.45;
+  font-weight: 500;
+  color: var(--am-ink-sub);
+}
+
+.am-line.is-active .am-line-trans {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.am-lyrics-stage.hide-translation .am-line-trans {
+  display: none;
+}
+
+.am-lyrics-stage.hide-romaji .am-line-romaji {
+  display: none;
+}
+
+.am-line-bg {
+  font-size: clamp(0.98rem, 1.3vw, 1.22rem);
+  line-height: 1.38;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.5);
+  margin-top: 2px;
+}
+
+.am-interlude {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 0;
+  padding: 0 14px;
+  margin-bottom: calc(var(--am-line-gap) * -1);
+  opacity: 0;
+  transform: translate3d(0, 6px, 0) scale(0.75);
+  transform-origin: left center;
+  pointer-events: none;
+  overflow: visible;
+  box-sizing: border-box;
+  transition:
+    height 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-bottom 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 340ms ease,
+    transform 460ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.am-interlude.is-right {
+  justify-content: flex-end;
+  transform-origin: right center;
+}
+
+.am-interlude.is-visible {
+  height: 36px;
+  padding: 6px 14px;
+  margin-bottom: 0;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.am-interlude.is-repositioning {
+  transition: none !important;
+}
+
+.am-interlude-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background-color: var(--am-ink-active, #ffffff);
+  opacity: 0.75;
+  transform: translate3d(0, 0, 0) scale(0.9);
+  box-shadow: 0 0 calc(var(--dot-glow, 0.25) * 10px) rgba(255, 255, 255, 0.55);
+  will-change: transform, opacity;
+}
+
+.am-lyrics-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 24px;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.am-lyrics-empty mdui-icon {
+  font-size: 48px;
+  opacity: 0.72;
+}
+
+.am-lyrics-empty-title {
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.am-lyrics-empty-desc {
+  font-size: 0.875rem;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.am-recenter-btn {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(20, 25, 34, 0.78);
+  backdrop-filter: blur(12px);
+  color: #ffffff;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.am-recenter-btn mdui-icon {
+  font-size: 17px;
+}
+
+/* Narrow / Tablet / Mobile Immersive Layout */
+@media (max-width: 959.98px) {
+  body.is-immersive-lyrics .stage-shell {
+    padding: 10px 12px 14px;
+  }
+
+  body.is-immersive-lyrics .stage-card,
+  body.is-immersive-lyrics.is-video-mode .stage-card {
+    height: calc(100vh - 82px);
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 12px;
+    align-items: stretch;
+  }
+
+  body.is-immersive-lyrics .stage-player-pane {
+    padding: 12px 14px;
+    border-radius: 20px;
+    gap: 10px;
+  }
+
+  body.is-immersive-lyrics:not(.is-video-mode) .stage-hero-group {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+  }
+
+  body.is-immersive-lyrics:not(.is-video-mode) .artwork-wrap {
+    width: 64px;
+    border-radius: 14px;
+    flex-shrink: 0;
+  }
+
+  body.is-immersive-lyrics:not(.is-video-mode) .stage-utility-row {
+    display: none;
+  }
+
+  body.is-immersive-lyrics:not(.is-video-mode) .media-format-badge,
+  body.is-immersive-lyrics:not(.is-video-mode) .stage-dedication {
+    display: none;
+  }
+
+  body.is-immersive-lyrics:not(.is-video-mode) .stage-meta {
+    text-align: left;
+    align-items: flex-start;
+  }
+
+  body.is-immersive-lyrics:not(.is-video-mode) .stage-meta-row {
+    justify-content: flex-start;
+  }
+
+  body.is-immersive-lyrics .am-lyrics-viewport {
+    padding: 12vh 8px 20vh;
+  }
+
+  body.is-immersive-lyrics .am-line-main {
+    font-size: clamp(1.25rem, 5.2vw, 1.65rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-backdrop-layer {
+    animation: none !important;
+  }
+  .am-line {
+    filter: none !important;
+    transition: opacity 150ms ease;
+    transform: none !important;
+  }
+  .am-syl {
+    transform: none !important;
+    filter: none !important;
+  }
+  .am-interlude {
+    transition: opacity 150ms ease;
+    transform: none !important;
+  }
+  .am-interlude-dot {
+    transform: none !important;
+  }
+}

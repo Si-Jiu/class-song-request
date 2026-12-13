@@ -5,7 +5,7 @@ import logging
 import re
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
 import yt_dlp
@@ -227,12 +227,19 @@ def _resolve_final_file(
 
 
 class DownloadManager:
-    def __init__(self, db: Database, events: EventBus) -> None:
+    def __init__(
+        self,
+        db: Database,
+        events: EventBus,
+        on_song_completed: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    ) -> None:
         self.db = db
         self.events = events
+        self._on_song_completed = on_song_completed
         self._queue: asyncio.Queue[int] = asyncio.Queue()
         self._active_or_queued: set[int] = set()
         self._workers: list[asyncio.Task[None]] = []
+        self._bg_tasks: set[asyncio.Task[None]] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stopping = False
 
@@ -253,10 +260,32 @@ class DownloadManager:
         self._stopping = True
         for task in self._workers:
             task.cancel()
+        for bg in list(self._bg_tasks):
+            bg.cancel()
         if self._workers:
             await asyncio.gather(*self._workers, return_exceptions=True)
+        if self._bg_tasks:
+            await asyncio.gather(*self._bg_tasks, return_exceptions=True)
         self._workers.clear()
+        self._bg_tasks.clear()
         self._active_or_queued.clear()
+
+    def _spawn_completed_hook(self, song: dict[str, Any]) -> None:
+        if not self._on_song_completed or self._stopping:
+            return
+
+        async def _runner() -> None:
+            try:
+                assert self._on_song_completed is not None
+                await self._on_song_completed(song)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Background post-download hook failed for song %s: %s", song.get("id"), exc)
+
+        task = asyncio.create_task(_runner(), name=f"song-completed-{song.get('id')}")
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
 
     async def enqueue(self, song_id: int) -> None:
         if song_id in self._active_or_queued:
@@ -487,6 +516,8 @@ class DownloadManager:
                 **backfill,
             )
             self._publish_song("song_updated", completed)
+            if completed:
+                self._spawn_completed_hook(completed)
         except Exception as exc:
             _cleanup_partial_files(download_dir, prefix)
             err_msg = re.sub(r"\x1b\[[0-9;]*m", "", str(exc)).strip()
