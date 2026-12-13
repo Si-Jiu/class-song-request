@@ -52,6 +52,24 @@
    - 教室纯播放器页面（独立端口）：`http://<服务器IP>:8081`
    - 点击右上角「管理后台」或左侧/底部导航「审核管理」即可使用管理员密码登录（默认密码为 `admin123`）。
 
+### 使用预构建镜像（GHCR）
+
+每个 `vX.Y.Z` 版本标签推送后，GitHub Actions 会自动构建多架构镜像（`linux/amd64`、`linux/arm64`）至 GitHub Container Registry 并发布 GitHub Release（附带 `docker-compose.release.yml`）：
+
+```bash
+docker pull ghcr.io/si-jiu/class-song-request/backend:latest
+docker pull ghcr.io/si-jiu/class-song-request/frontend:latest
+
+# 或下载 Release 中的 docker-compose.release.yml 后直接启动
+docker compose -f docker-compose.release.yml up -d
+```
+
+发布新版本标签示例：
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
 ---
 
 ## 目录说明
@@ -86,7 +104,7 @@ docker compose up -d
 docker compose exec backend pytest -v
 
 # 前端单元测试
-node --test frontend/tests/playerLogic.test.mjs frontend/tests/lyricsSync.test.mjs
+node --test frontend/tests/*.test.mjs
 ```
 
 ---
