@@ -12,6 +12,7 @@ import {
   connectEventStream,
   loadInitialData,
   rejectSongApi,
+  updateAdminSongApi,
 } from './api.js';
 import {
   applyI18nToDom,
@@ -87,7 +88,16 @@ const errorCloseBtn = document.getElementById('error-close-btn');
 const adminLyricsDialogEl = document.getElementById('admin-lyrics-dialog');
 const adminLyricsController = initAdminLyricsDialog(adminLyricsDialogEl);
 
+const editSongDialog = document.getElementById('edit-song-dialog');
+const editSongForm = document.getElementById('edit-song-form');
+const editSongTitleInput = document.getElementById('edit-song-title');
+const editSongRequesterInput = document.getElementById('edit-song-requester');
+const editSongMessageInput = document.getElementById('edit-song-message');
+const editSongCancelBtn = document.getElementById('edit-song-cancel-btn');
+const editSongSaveBtn = document.getElementById('edit-song-save-btn');
+
 let rejectingSongId = null;
+let editingSongId = null;
 let seekingDrag = false;
 
 // Locale & Theme Setup
@@ -187,13 +197,8 @@ function openPlaySong(song) {
     return;
   }
 
-  state.playerSong = song;
-  activePreviewSong = song;
-  syncMainDynamicColor(song);
-  playerCover.src = song.thumbnail || FALLBACK_COVER;
-  playerCover.onerror = () => {
-    if (playerCover.src !== FALLBACK_COVER) playerCover.src = FALLBACK_COVER;
-  };
+function syncMiniPlayerMeta(song) {
+  if (!song) return;
   playerTitle.textContent = song.title || t('common.unknownTrack');
   playerSubtitle.textContent = [
     song.artist,
@@ -201,6 +206,16 @@ function openPlaySong(song) {
   ]
     .filter(Boolean)
     .join(' · ');
+}
+
+  state.playerSong = song;
+  activePreviewSong = song;
+  syncMainDynamicColor(song);
+  playerCover.src = song.thumbnail || FALLBACK_COVER;
+  playerCover.onerror = () => {
+    if (playerCover.src !== FALLBACK_COVER) playerCover.src = FALLBACK_COVER;
+  };
+  syncMiniPlayerMeta(song);
   playerDlBtn.href = dlHref;
   miniPlayer.classList.remove('hidden');
 
@@ -329,11 +344,71 @@ errorCloseBtn.addEventListener('click', () => {
   errorDialog.open = false;
 });
 
+// Edit Song Info Dialog Handlers
+function openEditSongDialog(song) {
+  editingSongId = song.id;
+  editSongTitleInput.value = song.title || '';
+  editSongRequesterInput.value = song.requester || '';
+  editSongMessageInput.value = song.message || '';
+  editSongDialog.open = true;
+}
+
+async function handleSaveSongEdit() {
+  if (!editingSongId) return;
+  const title = (editSongTitleInput.value || '').trim();
+  const requester = (editSongRequesterInput.value || '').trim();
+  const message = (editSongMessageInput.value || '').trim();
+
+  if (!title) {
+    snackbar({ message: t('editSongDialog.titleRequired'), placement: 'top' });
+    editSongTitleInput.focus();
+    return;
+  }
+  if (!requester) {
+    snackbar({ message: t('editSongDialog.requesterRequired'), placement: 'top' });
+    editSongRequesterInput.focus();
+    return;
+  }
+
+  editSongSaveBtn.loading = true;
+  editSongSaveBtn.disabled = true;
+  try {
+    const updated = await updateAdminSongApi(editingSongId, {
+      title,
+      requester,
+      message,
+    });
+    if (updated && state.playerSong?.id === updated.id) {
+      state.playerSong = updated;
+      syncMiniPlayerMeta(updated);
+    }
+    editSongDialog.open = false;
+    snackbar({ message: t('editSongDialog.savedToast'), placement: 'top' });
+  } catch (err) {
+    snackbar({ message: err.message || t('editSongDialog.saveFailed'), placement: 'top' });
+  } finally {
+    editSongSaveBtn.loading = false;
+    editSongSaveBtn.disabled = false;
+  }
+}
+
+editSongCancelBtn.addEventListener('click', () => {
+  editSongDialog.open = false;
+});
+
+editSongSaveBtn.addEventListener('click', handleSaveSongEdit);
+
+editSongForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  handleSaveSongEdit();
+});
+
 // Navigation & View Mounting
 const viewCallbacks = {
   onNavigate: navigateTo,
   onPlaySong: openPlaySong,
   onOpenRejectDialog: openRejectDialog,
+  onOpenEditDialog: openEditSongDialog,
   onOpenErrorDialog: openErrorDialog,
   onOpenLyricsDialog: (song) => adminLyricsController.open(song),
 };
@@ -460,6 +535,13 @@ subscribe((eventReason) => {
   }
 
   if (eventReason === 'songs') {
+    if (state.playerSong) {
+      const updatedPlaying = state.songs.find((s) => s.id === state.playerSong.id);
+      if (updatedPlaying) {
+        state.playerSong = updatedPlaying;
+        syncMiniPlayerMeta(updatedPlaying);
+      }
+    }
     if (state.activeTab === 'request') {
       renderRequestRecentList(viewContainer);
     } else if (state.activeTab === 'queue') {

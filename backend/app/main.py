@@ -41,6 +41,7 @@ from .models import (
     RetryRequest,
     SettingsUpdateRequest,
     SongCreateRequest,
+    SongUpdateRequest,
 )
 from .url_validator import URLValidationError, validate_media_url
 
@@ -412,6 +413,26 @@ def create_app() -> FastAPI:
         await downloader.enqueue(song_id)
         return {"song": updated}
 
+    @app.patch("/api/admin/songs/{song_id}")
+    async def update_song_metadata(
+        song_id: int,
+        payload: SongUpdateRequest,
+        _: None = Depends(require_admin),
+    ) -> dict[str, Any]:
+        song = db.get_song(song_id)
+        if not song:
+            raise HTTPException(status_code=404, detail="未找到该点歌记录")
+
+        updates = payload.model_dump(exclude_unset=True)
+        if not updates:
+            return {"song": song}
+
+        updated = db.update_song(song_id, **updates)
+        if not updated:
+            raise HTTPException(status_code=404, detail="未找到该点歌记录")
+        events.publish("song_updated", {"song": updated})
+        return {"song": updated}
+
     @app.post("/api/admin/songs/{song_id}/reject")
     async def reject_song(
         song_id: int,
@@ -461,6 +482,26 @@ def create_app() -> FastAPI:
         )
         events.publish("song_updated", {"song": updated})
         await downloader.enqueue(song_id)
+        return {"song": updated}
+
+    @app.patch("/api/admin/songs/{song_id}")
+    async def update_song_metadata(
+        song_id: int,
+        payload: SongUpdateRequest,
+        _: None = Depends(require_admin),
+    ) -> dict[str, Any]:
+        song = db.get_song(song_id)
+        if not song:
+            raise HTTPException(status_code=404, detail="未找到该点歌记录")
+
+        updates = payload.model_dump(exclude_unset=True)
+        if not updates:
+            return {"song": song}
+
+        updated = db.update_song(song_id, **updates)
+        if not updated:
+            raise HTTPException(status_code=404, detail="未找到该点歌记录")
+        events.publish("song_updated", {"song": updated})
         return {"song": updated}
 
     @app.delete("/api/admin/songs/{song_id}")

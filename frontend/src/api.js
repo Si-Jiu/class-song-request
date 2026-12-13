@@ -130,6 +130,18 @@ export async function retrySongApi(songId, format) {
   return res.song;
 }
 
+export async function updateAdminSongApi(songId, updates) {
+  const res = await request(`/api/admin/songs/${songId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(updates),
+  });
+  if (res.song) {
+    upsertSong(res.song);
+    notify('songs');
+  }
+  return res.song;
+}
+
 export async function deleteSongApi(songId, deleteFile = true) {
   await request(`/api/admin/songs/${songId}?delete_file=${deleteFile ? 'true' : 'false'}`, {
     method: 'DELETE',

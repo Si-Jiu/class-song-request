@@ -64,6 +64,39 @@ class RetryRequest(BaseModel):
     format: Optional[SongFormat] = None
 
 
+class SongUpdateRequest(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    requester: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    message: Optional[str] = Field(default=None, max_length=120)
+
+    @field_validator("title")
+    @classmethod
+    def clean_title(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("曲目名称不能为空")
+        return cleaned
+
+    @field_validator("requester")
+    @classmethod
+    def clean_requester(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("点歌人姓名不能为空")
+        return cleaned
+
+    @field_validator("message")
+    @classmethod
+    def clean_message(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        return v.strip()
+
+
 class SettingsUpdateRequest(BaseModel):
     class_name: Optional[str] = Field(default=None, min_length=1, max_length=40)
     announcement: Optional[str] = Field(default=None, max_length=300)

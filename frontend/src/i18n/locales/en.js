@@ -99,6 +99,19 @@ export default {
   'errorDialog.songHeadline': 'Download Error: {title}',
   'lyricsDialog.headline': 'Lyrics Manager',
 
+  'editSongDialog.headline': 'Edit Song Info',
+  'editSongDialog.titleLabel': 'Track Title (Required)',
+  'editSongDialog.titlePlaceholder': 'Enter track title',
+  'editSongDialog.requesterLabel': 'Requester Name / Nickname (Required)',
+  'editSongDialog.requesterPlaceholder': 'Enter requester name',
+  'editSongDialog.messageLabel': 'Dedication / Note (Optional)',
+  'editSongDialog.messagePlaceholder': 'Leave blank to clear note',
+  'editSongDialog.saveBtn': 'Save Changes',
+  'editSongDialog.titleRequired': 'Track title cannot be empty',
+  'editSongDialog.requesterRequired': 'Requester name cannot be empty',
+  'editSongDialog.savedToast': 'Track info updated and synced',
+  'editSongDialog.saveFailed': 'Failed to save track info',
+
   // Request View
   'request.pausedBanner': 'Submissions are currently paused by the admin. You can still browse the queue or play downloaded tracks.',
   'request.formAria': 'Submit Song Request Form',
@@ -211,6 +224,7 @@ export default {
   'admin.rejectReasonPrefix': 'Rejected: {reason}',
   'admin.processing': 'Processing...',
   'admin.lyricsManageBtn': 'Lyrics',
+  'admin.editBtn': 'Edit',
   'admin.viewErrorBtn': 'View Error',
   'admin.retryBtn': 'Retry',
   'admin.deleteBtn': 'Delete',

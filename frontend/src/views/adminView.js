@@ -200,7 +200,17 @@ export function renderAdminActiveSubTab(container, callbacks) {
   }
 }
 
-function renderPendingTab(body, { onOpenRejectDialog }) {
+function bindEditSongButtons(container, onOpenEditDialog) {
+  container.querySelectorAll('[data-edit-song-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = Number(btn.dataset.editSongId);
+      const song = state.songs.find((s) => s.id === id);
+      if (song) onOpenEditDialog?.(song);
+    });
+  });
+}
+
+function renderPendingTab(body, { onOpenRejectDialog, onOpenEditDialog }) {
   const pendingSongs = state.songs.filter((s) => s.status === 'pending');
 
   if (pendingSongs.length === 0) {
@@ -250,6 +260,9 @@ function renderPendingTab(body, { onOpenRejectDialog }) {
               <mdui-button variant="text" icon="open_in_new" href="${escapeHtml(song.url)}" target="_blank" rel="noopener noreferrer">
                 ${escapeHtml(t('admin.openSourceLink'))}
               </mdui-button>
+              <mdui-button variant="text" icon="edit--outlined" data-edit-song-id="${song.id}">
+                ${escapeHtml(t('admin.editBtn'))}
+              </mdui-button>
               <mdui-select
                 variant="outlined"
                 label="${escapeHtml(t('admin.downloadFormat'))}"
@@ -275,6 +288,7 @@ function renderPendingTab(body, { onOpenRejectDialog }) {
   `;
 
   bindCoverFallbacks(body);
+  bindEditSongButtons(body, onOpenEditDialog);
 
   body.querySelectorAll('[data-approve-id]').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -329,7 +343,7 @@ function renderLyricsBadge(song) {
   return `<span class="lyrics-admin-badge is-found">${escapeHtml(kind)}${src ? ` · ${escapeHtml(src)}` : ''}</span>`;
 }
 
-function renderManageTab(body, { onPlaySong, onOpenErrorDialog, onOpenLyricsDialog }) {
+function renderManageTab(body, { onPlaySong, onOpenErrorDialog, onOpenLyricsDialog, onOpenEditDialog }) {
   const nonPending = state.songs.filter((s) => s.status !== 'pending');
 
   if (nonPending.length === 0) {
@@ -375,6 +389,7 @@ function renderManageTab(body, { onPlaySong, onOpenErrorDialog, onOpenLyricsDial
                   <span>${escapeHtml(formatRelativeTime(song.created_at))}</span>
                   ${renderLyricsBadge(song)}
                 </div>
+                ${song.message ? `<p class="song-message">“${escapeHtml(song.message)}”</p>` : ''}
                 ${song.reject_reason ? `
                   <div class="song-reject-note">
                     <mdui-icon name="info_outline"></mdui-icon>
@@ -408,6 +423,7 @@ function renderManageTab(body, { onPlaySong, onOpenErrorDialog, onOpenLyricsDial
               ${(song.status === 'failed' || song.status === 'rejected') ? `
                 <mdui-button variant="tonal" icon="refresh" data-retry-song-id="${song.id}">${escapeHtml(t('admin.retryBtn'))}</mdui-button>
               ` : ''}
+              <mdui-button variant="text" icon="edit--outlined" data-edit-song-id="${song.id}">${escapeHtml(t('admin.editBtn'))}</mdui-button>
               <mdui-button
                 variant="text"
                 icon="delete_outline"
@@ -424,6 +440,7 @@ function renderManageTab(body, { onPlaySong, onOpenErrorDialog, onOpenLyricsDial
   `;
 
   bindCoverFallbacks(body);
+  bindEditSongButtons(body, onOpenEditDialog);
 
   body.querySelectorAll('[data-play-song-id]').forEach((btn) => {
     btn.addEventListener('click', () => {

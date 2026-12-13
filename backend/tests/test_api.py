@@ -461,3 +461,80 @@ def test_bilibili_bounded_range_download_end_to_end(
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_admin_edit_song_metadata(isolated_env) -> None:
+    client, _, _ = isolated_env
+
+    create = client.post(
+        "/api/songs",
+        json={
+            "url": "https://www.bilibili.com/video/BV1editTest01",
+            "title": "原标题",
+            "requester": "原同学",
+            "message": "原祝福语",
+        },
+    )
+    assert create.status_code == 201
+    song_id = create.json()["song"]["id"]
+
+    # Requires admin authentication
+    unauth = client.patch(
+        f"/api/admin/songs/{song_id}",
+        json={"title": "未授权修改"},
+    )
+    assert unauth.status_code == 401
+
+    login = client.post("/api/admin/login", json={"password": "test-secret-pw"})
+    assert login.status_code == 200
+
+    # Non-existent song returns 404
+    not_found = client.patch(
+        "/api/admin/songs/99999",
+        json={"title": "不存在"},
+    )
+    assert not_found.status_code == 404
+
+    # Whitespace-only title or requester is rejected
+    bad_title = client.patch(
+        f"/api/admin/songs/{song_id}",
+        json={"title": "   "},
+    )
+    assert bad_title.status_code == 422
+
+    bad_req = client.patch(
+        f"/api/admin/songs/{song_id}",
+        json={"requester": "  "},
+    )
+    assert bad_req.status_code == 422
+
+    # Valid update persists trimmed title, requester, and message
+    res = client.patch(
+        f"/api/admin/songs/{song_id}",
+        json={
+            "title": "  新歌名 - 歌手  ",
+            "requester": "  新同学  ",
+            "message": "  祝大家天天开心！  ",
+        },
+    )
+    assert res.status_code == 200
+    updated = res.json()["song"]
+    assert updated["title"] == "新歌名 - 歌手"
+    assert updated["requester"] == "新同学"
+    assert updated["message"] == "祝大家天天开心！"
+
+    # Clearing message keeps title & requester intact
+    clear_msg = client.patch(
+        f"/api/admin/songs/{song_id}",
+        json={"message": ""},
+    )
+    assert clear_msg.status_code == 200
+    cleared = clear_msg.json()["song"]
+    assert cleared["title"] == "新歌名 - 歌手"
+    assert cleared["requester"] == "新同学"
+    assert cleared["message"] == ""
+
+    fetched = client.get(f"/api/songs/{song_id}").json()["song"]
+    assert fetched["title"] == "新歌名 - 歌手"
+    assert fetched["requester"] == "新同学"
+    assert fetched["message"] == ""

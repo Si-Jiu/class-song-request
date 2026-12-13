@@ -99,6 +99,19 @@ export default {
   'errorDialog.songHeadline': '下载异常：{title}',
   'lyricsDialog.headline': '歌词管理',
 
+  'editSongDialog.headline': '编辑曲目信息',
+  'editSongDialog.titleLabel': '曲目名称（必填）',
+  'editSongDialog.titlePlaceholder': '请输入曲目名称',
+  'editSongDialog.requesterLabel': '点歌人姓名 / 昵称（必填）',
+  'editSongDialog.requesterPlaceholder': '请输入点歌人姓名或昵称',
+  'editSongDialog.messageLabel': '点歌留言 / 祝福语（选填）',
+  'editSongDialog.messagePlaceholder': '留空即清除祝福语',
+  'editSongDialog.saveBtn': '保存修改',
+  'editSongDialog.titleRequired': '曲目名称不能为空',
+  'editSongDialog.requesterRequired': '点歌人姓名不能为空',
+  'editSongDialog.savedToast': '已更新曲目信息并实时同步',
+  'editSongDialog.saveFailed': '保存曲目信息失败',
+
   // Request View
   'request.pausedBanner': '管理员当前已暂停接收新的点歌申请，你可以先浏览点歌单或收听已下载曲库。',
   'request.formAria': '提交点歌表单',
@@ -211,6 +224,7 @@ export default {
   'admin.rejectReasonPrefix': '拒绝理由：{reason}',
   'admin.processing': '处理中...',
   'admin.lyricsManageBtn': '歌词管理',
+  'admin.editBtn': '编辑信息',
   'admin.viewErrorBtn': '查看错误',
   'admin.retryBtn': '重新下载',
   'admin.deleteBtn': '删除',

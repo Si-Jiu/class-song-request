@@ -1583,6 +1583,7 @@ function handleSongEvent(incomingSong) {
     }
     syncAppTitleAndBanner();
     updateTrackIndexLabel();
+    updateMediaSessionMetadata(incomingSong);
   }
 }
 

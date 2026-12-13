@@ -291,6 +291,56 @@
       data-i18n-headline="lyricsDialog.headline"
     ></mdui-dialog>
 
+    <!-- Admin Edit Song Info Dialog -->
+    <mdui-dialog
+      id="edit-song-dialog"
+      close-on-esc
+      close-on-overlay-click
+      headline="編輯曲目資訊"
+      data-i18n-headline="editSongDialog.headline"
+    >
+      <form id="edit-song-form" class="dialog-body-stack" novalidate>
+        <mdui-text-field
+          id="edit-song-title"
+          variant="outlined"
+          icon="audiotrack"
+          label="曲目名稱（必填）"
+          placeholder="請輸入曲目名稱"
+          data-i18n-label="editSongDialog.titleLabel"
+          data-i18n-placeholder="editSongDialog.titlePlaceholder"
+          maxlength="200"
+          counter
+          required
+        ></mdui-text-field>
+        <mdui-text-field
+          id="edit-song-requester"
+          variant="outlined"
+          icon="person"
+          label="點歌人姓名 / 暱稱（必填）"
+          placeholder="請輸入點歌人姓名或暱稱"
+          data-i18n-label="editSongDialog.requesterLabel"
+          data-i18n-placeholder="editSongDialog.requesterPlaceholder"
+          maxlength="32"
+          counter
+          required
+        ></mdui-text-field>
+        <mdui-text-field
+          id="edit-song-message"
+          variant="outlined"
+          icon="chat_bubble_outline"
+          label="點歌留言 / 祝福語（選填）"
+          placeholder="留空即清除祝福語"
+          data-i18n-label="editSongDialog.messageLabel"
+          data-i18n-placeholder="editSongDialog.messagePlaceholder"
+          maxlength="120"
+          counter
+          rows="2"
+        ></mdui-text-field>
+      </form>
+      <mdui-button slot="action" variant="text" id="edit-song-cancel-btn" data-i18n="common.cancel">取消</mdui-button>
+      <mdui-button slot="action" variant="filled" id="edit-song-save-btn" data-i18n="editSongDialog.saveBtn">儲存變更</mdui-button>
+    </mdui-dialog>
+
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

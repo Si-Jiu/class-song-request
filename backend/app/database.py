@@ -319,6 +319,8 @@ class Database:
             "duration",
             "thumbnail",
             "platform",
+            "requester",
+            "message",
             "status",
             "format",
             "progress",
