@@ -41,12 +41,19 @@
   opacity: 0.92;
 }
 
-.am-backdrop.is-active.is-playing .am-backdrop-layer-a {
-  animation: amBackdropDriftA 26s ease-in-out infinite alternate;
+.am-backdrop-layer-a {
+  animation: amBackdropDriftA 26s ease-in-out infinite alternate both;
+  animation-play-state: paused;
 }
 
+.am-backdrop-layer-b {
+  animation: amBackdropDriftB 32s ease-in-out infinite alternate both;
+  animation-play-state: paused;
+}
+
+.am-backdrop.is-active.is-playing .am-backdrop-layer-a,
 .am-backdrop.is-active.is-playing .am-backdrop-layer-b {
-  animation: amBackdropDriftB 32s ease-in-out infinite alternate;
+  animation-play-state: running;
 }
 
 .am-backdrop-scrim {
