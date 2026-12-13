@@ -198,13 +198,18 @@ body.is-immersive-lyrics .stage-title {
   color: #ffffff;
 }
 
+@media (min-width: 960px) {
+  body.is-immersive-lyrics:not(.is-video-mode) .stage-title-slot {
+    height: 4.125rem;
+  }
+}
+
 body.is-immersive-lyrics .stage-meta-row,
 body.is-immersive-lyrics .time-row,
 body.is-immersive-lyrics .track-index-label {
   color: rgba(255, 255, 255, 0.74);
 }
 
-body.is-immersive-lyrics .meta-pill,
 body.is-immersive-lyrics .stage-dedication {
   background-color: rgba(255, 255, 255, 0.12);
   color: rgba(255, 255, 255, 0.88);
@@ -281,6 +286,8 @@ body.is-immersive-lyrics.is-lyrics-open .stage-lyrics-pane {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  min-height: 42px;
+  box-sizing: border-box;
   padding: 4px 12px 10px;
   flex-shrink: 0;
 }
@@ -715,8 +722,25 @@ body.is-video-mode .am-line-main {
     align-items: flex-start;
   }
 
+  body.is-immersive-lyrics.is-lyrics-open:not(.is-video-mode) .stage-title-slot {
+    justify-content: flex-start;
+  }
+
+  body.is-immersive-lyrics.is-lyrics-open:not(.is-video-mode) .stage-title {
+    text-align: left;
+    font-size: 1.125rem;
+  }
+
+  body.is-immersive-lyrics.is-lyrics-open:not(.is-video-mode) .stage-title.is-single-line {
+    font-size: 1.25rem;
+  }
+
   body.is-immersive-lyrics.is-lyrics-open:not(.is-video-mode) .stage-meta-row {
     justify-content: flex-start;
+  }
+
+  body.is-immersive-lyrics.is-lyrics-open:not(.is-video-mode) .stage-meta-row:empty {
+    display: none;
   }
 
   body.is-immersive-lyrics .am-lyrics-viewport {

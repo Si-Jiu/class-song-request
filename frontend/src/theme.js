@@ -9,17 +9,22 @@ const THEME_KEY = 'class_jukebox_theme_mode';
 export const DYNAMIC_COLOR_VALUE = 'dynamic';
 export const DEFAULT_SEED_COLOR = '#006874';
 
+let lastAppliedSchemeHex = '';
+
 /**
  * Apply Material You scheme & ambient CSS color variables at runtime without touching localStorage.
  */
 export function applyRuntimeColorScheme(hex, palette = null) {
-  const safeHex = /^#[0-9a-fA-F]{6}$/.test(hex || '') ? hex : DEFAULT_SEED_COLOR;
-  setColorScheme(safeHex, {
-    customColors: [
-      { name: 'success', value: '#2E7D32' },
-      { name: 'warning', value: '#D97706' },
-    ],
-  });
+  const safeHex = /^#[0-9a-fA-F]{6}$/.test(hex || '') ? hex.toLowerCase() : DEFAULT_SEED_COLOR;
+  if (safeHex !== lastAppliedSchemeHex) {
+    setColorScheme(safeHex, {
+      customColors: [
+        { name: 'success', value: '#2E7D32' },
+        { name: 'warning', value: '#D97706' },
+      ],
+    });
+    lastAppliedSchemeHex = safeHex;
+  }
 
   if (typeof document !== 'undefined' && document.documentElement) {
     const resolved = palette || buildPaletteFromHex(safeHex);

@@ -307,13 +307,15 @@
                 </div>
 
                 <div class="stage-meta">
-                  <h1 id="stage-title" class="stage-title" data-i18n="player.loadingLibrary">載入曲庫中...</h1>
+                  <div class="stage-title-slot">
+                    <h1 id="stage-title" class="stage-title" data-i18n="player.loadingLibrary">載入曲庫中...</h1>
+                  </div>
                   <div id="stage-meta-row" class="stage-meta-row"></div>
                   <div id="stage-dedication" class="stage-dedication hidden"></div>
                 </div>
               </div>
 
-              <div id="buffering-wrap" class="buffering-wrap hidden">
+              <div id="buffering-wrap" class="buffering-wrap" aria-hidden="true">
                 <mdui-linear-progress></mdui-linear-progress>
               </div>
 
