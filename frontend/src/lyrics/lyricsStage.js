@@ -105,12 +105,15 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
   // Interlude indicator element (re-anchored smoothly before target line)
   const interludeEl = document.createElement('div');
   interludeEl.className = 'am-interlude';
+  const interludeDotsWrapEl = document.createElement('div');
+  interludeDotsWrapEl.className = 'am-interlude-dots';
   const interludeDots = [0, 1, 2].map(() => {
     const dot = document.createElement('span');
     dot.className = 'am-interlude-dot';
-    interludeEl.appendChild(dot);
+    interludeDotsWrapEl.appendChild(dot);
     return dot;
   });
+  interludeEl.appendChild(interludeDotsWrapEl);
 
   containerEl.append(toolbarEl, viewportEl, emptyEl, recenterBtnEl);
 
@@ -125,11 +128,22 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
     lineRefs: [],
     prevActiveSet: new Set(),
     lastPrimaryIndex: -2,
-    interludeVisible: false,
+    interludePhase: 'hidden',
     userBrowsingUntil: 0,
     browsingTimer: null,
     rafId: null,
   };
+
+  interludeEl.addEventListener('animationend', (event) => {
+    if (
+      event.target === interludeEl &&
+      event.animationName === 'amInterludeCollapse' &&
+      stageState.interludePhase === 'exiting'
+    ) {
+      stageState.interludePhase = 'hidden';
+      interludeEl.classList.remove('is-exiting');
+    }
+  });
 
   function syncToggleButtons() {
     transBtnEl.classList.toggle('is-on', stageState.showTranslation);
@@ -213,8 +227,8 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
     stageState.lineRefs = [];
     stageState.prevActiveSet.clear();
     stageState.lastPrimaryIndex = -2;
-    stageState.interludeVisible = false;
-    interludeEl.classList.remove('is-visible', 'is-right', 'is-repositioning');
+    stageState.interludePhase = 'hidden';
+    interludeEl.classList.remove('is-visible', 'is-exiting', 'is-right', 'is-repositioning');
 
     const doc = stageState.doc;
     if (stageState.loading) {
@@ -466,10 +480,8 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
 
     stageState.prevActiveSet = nextActiveSet;
 
-    // Interlude breathing dots placement, smooth expand/collapse & wave animation
-    const shouldShowInterlude =
-      frame.interlude.active &&
-      (frame.interlude.remainingMs === undefined || frame.interlude.remainingMs > 350);
+    // Interlude breathing dots placement, smooth expand, wave & swell-then-shrink exit
+    const shouldShowInterlude = frame.interlude.active && !frame.interlude.exiting;
 
     if (shouldShowInterlude) {
       const targetIdx = frame.interlude.anchorIndex < 0 ? 0 : frame.interlude.anchorIndex + 1;
@@ -478,16 +490,17 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
         const needsMove = interludeEl.parentNode !== listEl || interludeEl.nextSibling !== anchorRef.el;
         if (needsMove) {
           interludeEl.classList.add('is-repositioning');
-          interludeEl.classList.remove('is-visible');
+          interludeEl.classList.remove('is-visible', 'is-exiting');
           interludeEl.classList.toggle('is-right', anchorRef.el.classList.contains('is-right'));
           listEl.insertBefore(interludeEl, anchorRef.el);
           // Flush collapsed layout before toggling .is-visible so height/transform transition triggers cleanly.
           void interludeEl.offsetHeight;
           interludeEl.classList.remove('is-repositioning');
-          stageState.interludeVisible = false;
+          stageState.interludePhase = 'hidden';
         }
-        if (!stageState.interludeVisible) {
-          stageState.interludeVisible = true;
+        if (stageState.interludePhase !== 'visible') {
+          stageState.interludePhase = 'visible';
+          interludeEl.classList.remove('is-exiting');
           interludeEl.classList.add('is-visible');
           if (performance.now() >= stageState.userBrowsingUntil) {
             if (frame.interlude.anchorIndex < 0) {
@@ -506,9 +519,10 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
           dot.style.setProperty('--dot-glow', st.glow.toFixed(3));
         });
       }
-    } else if (stageState.interludeVisible) {
-      stageState.interludeVisible = false;
+    } else if (stageState.interludePhase === 'visible') {
+      stageState.interludePhase = 'exiting';
       interludeEl.classList.remove('is-visible');
+      interludeEl.classList.add('is-exiting');
     }
 
     // Center active line only when primaryIndex changes and user isn't browsing

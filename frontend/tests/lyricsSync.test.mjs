@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  INTERLUDE_EXIT_MS,
   INTERLUDE_GAP_MS,
   computeInterludeDotStates,
   computeLongSyllableGlow,
@@ -103,16 +104,27 @@ describe('computeLyricsFrame', () => {
     const intro = computeLyricsFrame(sampleSyllableDoc, 2.0);
     assert.equal(intro.primaryIndex, -1);
     assert.equal(intro.interlude.active, true);
+    assert.equal(intro.interlude.exiting, false);
     assert.equal(intro.interlude.anchorIndex, -1);
     assert.equal(intro.interlude.durationMs, 6000);
     assert.equal(intro.interlude.remainingMs, 4000);
     assert.ok(intro.interlude.progress > 0 && intro.interlude.progress < 1);
 
+    const introEnding = computeLyricsFrame(sampleSyllableDoc, 5.6);
+    assert.equal(introEnding.interlude.active, true);
+    assert.equal(introEnding.interlude.exiting, true);
+    assert.ok(introEnding.interlude.remainingMs <= INTERLUDE_EXIT_MS);
+
     const gapInterlude = computeLyricsFrame(sampleSyllableDoc, 14.0);
     assert.equal(gapInterlude.interlude.active, true);
+    assert.equal(gapInterlude.interlude.exiting, false);
     assert.equal(gapInterlude.interlude.anchorIndex, 1);
     assert.equal(gapInterlude.interlude.durationMs, 6000);
     assert.equal(gapInterlude.interlude.remainingMs, 3000);
+
+    const gapEnding = computeLyricsFrame(sampleSyllableDoc, 16.5);
+    assert.equal(gapEnding.interlude.active, true);
+    assert.equal(gapEnding.interlude.exiting, true);
   });
 
   it('computes high-contrast white breathing dots during interludes', () => {

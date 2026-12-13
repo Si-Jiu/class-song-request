@@ -1,4 +1,5 @@
 export const INTERLUDE_GAP_MS = 4000;
+export const INTERLUDE_EXIT_MS = 620;
 export const LONG_SYLLABLE_MS = 700;
 
 function clamp01(value) {
@@ -92,7 +93,7 @@ export function computeLyricsFrame(lyricsDoc, mediaTimeSec) {
       activeIndices: [],
       primaryIndex: -1,
       nextIndex: lines.length > 0 ? 0 : -1,
-      interlude: { active: false, anchorIndex: -1, progress: 0, durationMs: 0, remainingMs: 0 },
+      interlude: { active: false, exiting: false, anchorIndex: -1, progress: 0, durationMs: 0, remainingMs: 0 },
       distances: lines.map((_, idx) => idx + 1),
       activeSyllables: new Map(),
     };
@@ -117,17 +118,19 @@ export function computeLyricsFrame(lyricsDoc, mediaTimeSec) {
   const nextIndex = primaryIndex + 1 < lines.length ? primaryIndex + 1 : -1;
 
   // Determine interlude breathing dots before first line or in long instrumental gaps
-  let interlude = { active: false, anchorIndex: -1, progress: 0, durationMs: 0, remainingMs: 0 };
+  let interlude = { active: false, exiting: false, anchorIndex: -1, progress: 0, durationMs: 0, remainingMs: 0 };
   if (activeIndices.length === 0) {
     if (lastStartedIndex < 0) {
       const firstStart = Number(lines[0].start_ms ?? 0);
       if (firstStart >= INTERLUDE_GAP_MS && effectiveMs >= 0 && effectiveMs < firstStart) {
+        const remainingMs = Math.max(0, firstStart - effectiveMs);
         interlude = {
           active: true,
+          exiting: remainingMs <= INTERLUDE_EXIT_MS,
           anchorIndex: -1,
           progress: clamp01(effectiveMs / firstStart),
           durationMs: firstStart,
-          remainingMs: Math.max(0, firstStart - effectiveMs),
+          remainingMs,
         };
       }
     } else if (lastStartedIndex + 1 < lines.length) {
@@ -137,12 +140,14 @@ export function computeLyricsFrame(lyricsDoc, mediaTimeSec) {
       const nextStart = Number(nextLine.start_ms ?? prevEnd);
       const gap = nextStart - prevEnd;
       if (gap >= INTERLUDE_GAP_MS && effectiveMs >= prevEnd && effectiveMs < nextStart) {
+        const remainingMs = Math.max(0, nextStart - effectiveMs);
         interlude = {
           active: true,
+          exiting: remainingMs <= INTERLUDE_EXIT_MS,
           anchorIndex: lastStartedIndex,
           progress: clamp01((effectiveMs - prevEnd) / gap),
           durationMs: gap,
-          remainingMs: Math.max(0, nextStart - effectiveMs),
+          remainingMs,
         };
       }
     }
