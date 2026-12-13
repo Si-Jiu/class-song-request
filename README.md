@@ -115,4 +115,4 @@ node --test frontend/tests/playerLogic.test.mjs frontend/tests/lyricsSync.test.m
 
 ## 开源许可说明（License）
 
-当前仓库根目录暂未放置 `LICENSE` 文件。由于本项目在歌词解密与解析模块移植了基于 **Apache License 2.0** 协议开源的 [WXRIW/Lyricify-Lyrics-Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper) 代码，对外公开发布或分发时需遵守 Apache-2.0 的版权声明、许可副本附带与修改说明要求（推荐本项目采用 **Apache License 2.0**，确定后可在仓库根目录添加对应 `LICENSE` 文件）。
+本项目在歌词解密与解析模块移植了基于 **Apache License 2.0** 协议开源的 [WXRIW/Lyricify-Lyrics-Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper) 代码，对外公开发布或分发时需遵守 Apache-2.0 的版权声明、许可副本附带与修改说明要求。
