@@ -1,3 +1,11 @@
+# Notice of Reference (Apache License 2.0):
+# Multi-format syllable lyrics parsing rules in this module (QRC XML/word timings,
+# KRC `<rel_start,dur,0>` tokens and `[language:]` JSON tracks, YRC `(start,dur,0)`,
+# Apple Music TTML extensions, and Lyricify Syllable `[flags]` alignment conventions)
+# reference WXRIW/Lyricify-Lyrics-Helper:
+#   - Source: https://github.com/WXRIW/Lyricify-Lyrics-Helper (Apache-2.0)
+#   - Implemented in pure Python for this project's unified `ParsedLyrics` model.
+
 from __future__ import annotations
 
 import base64

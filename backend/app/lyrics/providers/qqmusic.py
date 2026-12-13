@@ -1,3 +1,19 @@
+# Notice of Origin & Modifications (Apache License 2.0):
+# The QQ Music anonymous mobile search (`DoSearchForQQMusicMobile`), desktop search
+# payload, `<em>` highlight cleanup, and `lyric_download.fcg` QRC retrieval logic
+# in this module are adapted from WXRIW/Lyricify-Lyrics-Helper:
+#   - Lyricify.Lyrics.Helper/Providers/Web/QQMusic/Api.cs
+#   - Source: https://github.com/WXRIW/Lyricify-Lyrics-Helper (Apache-2.0)
+#
+# Key modifications made in this adaptation:
+#   - Implemented as an async Python `httpx` provider (`QQMusicProvider`).
+#   - Added 3-tier search fallback (`DoSearchForQQMusicMobile` -> `client_search_cp`
+#     -> `DoSearchForQQMusicDesktop`) and 3-tier fetch fallback (`lyric_download.fcg`
+#     -> `GetPlayLyricInfo` -> `fcg_query_lyric_new.fcg`).
+#   - Replaced XML DOM parsing of the outer `lyric_download.fcg` envelope with regex
+#     tag extraction to handle malformed `<miniversion="1" />` tags cleanly.
+#   - Disambiguated plaintext LRC vs hex-encrypted QRC vs Base64 payloads before decoding.
+
 from __future__ import annotations
 
 import base64

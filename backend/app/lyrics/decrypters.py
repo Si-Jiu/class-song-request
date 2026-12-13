@@ -1,3 +1,18 @@
+# Notice of Origin & Modifications (Apache License 2.0):
+# The QQ Music custom Triple-DES QRC decryption implementation in this file
+# (`QRC_KEY`, `_QQ_SBOX1.._QQ_SBOX8`, `_qq_key_schedule`, `_qq_ip`, `_qq_inv_ip`,
+# `_qq_f`, `_qq_des_crypt_block`, `qq_triple_des_crypt`, `decrypt_qrc`) is ported
+# to Python and adapted from WXRIW/Lyricify-Lyrics-Helper:
+#   - Lyricify.Lyrics.Helper/Decrypter/Qrc/DESHelper.cs
+#   - Lyricify.Lyrics.Helper/Decrypter/Qrc/Decrypter.cs
+#   - Source: https://github.com/WXRIW/Lyricify-Lyrics-Helper (Apache-2.0)
+#   - KRC XOR key/decryption scheme also references Lyricify.Lyrics.Helper/Decrypter/Krc/.
+#
+# Key modifications made in this adaptation:
+#   - Rewritten in pure Python 3.12 with `functools.lru_cache` key-schedule caching.
+#   - Added QMC1 static XOR box unwrapping for locally uploaded `.qrc` files.
+#   - Unified plaintext passthrough and `LyricsParseError` error reporting.
+
 from __future__ import annotations
 
 import functools
