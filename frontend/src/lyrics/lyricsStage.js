@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.js';
 import {
   computeInterludeDotStates,
   computeLyricsFrame,
@@ -11,13 +12,14 @@ const PREF_KEYS = {
   romaji: 'class_jukebox_lyrics_show_romaji',
 };
 
-const SOURCE_LABELS = {
-  qq: 'QQ音乐',
-  netease: '网易云音乐',
-  kugou: '酷狗音乐',
-  lrclib: 'LRCLIB',
-  upload: '本地导入',
-};
+const KNOWN_SOURCES = new Set(['qq', 'netease', 'kugou', 'lrclib', 'upload']);
+
+function getSourceLabel(source) {
+  if (KNOWN_SOURCES.has(source)) {
+    return t(`lyrics.provider.${source}`);
+  }
+  return source || t('lyrics.fallbackSource');
+}
 
 function loadBoolPref(key, fallback) {
   const raw = localStorage.getItem(key);
@@ -48,7 +50,6 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
 
   const plainChipEl = document.createElement('span');
   plainChipEl.className = 'am-chip hidden';
-  plainChipEl.textContent = '纯文本歌词';
 
   badgeGroupEl.append(sourceChipEl, offsetChipEl, plainChipEl);
 
@@ -58,16 +59,10 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
   const transBtnEl = document.createElement('button');
   transBtnEl.type = 'button';
   transBtnEl.className = 'am-toggle-pill hidden';
-  transBtnEl.textContent = '译';
-  transBtnEl.title = '显示 / 隐藏译文';
-  transBtnEl.setAttribute('aria-label', '切换译文显示');
 
   const romaBtnEl = document.createElement('button');
   romaBtnEl.type = 'button';
   romaBtnEl.className = 'am-toggle-pill hidden';
-  romaBtnEl.textContent = '音';
-  romaBtnEl.title = '显示 / 隐藏音译';
-  romaBtnEl.setAttribute('aria-label', '切换音译显示');
 
   toggleGroupEl.append(transBtnEl, romaBtnEl);
   toolbarEl.append(badgeGroupEl, toggleGroupEl);
@@ -99,7 +94,6 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
   const recenterIconEl = document.createElement('mdui-icon');
   recenterIconEl.setAttribute('name', 'my_location');
   const recenterTextEl = document.createElement('span');
-  recenterTextEl.textContent = '回到当前句';
   recenterBtnEl.append(recenterIconEl, recenterTextEl);
 
   // Interlude indicator element (re-anchored smoothly before target line)
@@ -222,6 +216,48 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
     return span;
   }
 
+  function syncStaticStageLabels() {
+    plainChipEl.textContent = t('lyrics.plainChip');
+    transBtnEl.textContent = t('lyrics.transPill');
+    transBtnEl.title = t('lyrics.transTitle');
+    transBtnEl.setAttribute('aria-label', t('lyrics.transAria'));
+    romaBtnEl.textContent = t('lyrics.romajiPill');
+    romaBtnEl.title = t('lyrics.romajiTitle');
+    romaBtnEl.setAttribute('aria-label', t('lyrics.romajiAria'));
+    recenterTextEl.textContent = t('lyrics.recenter');
+  }
+
+  function syncToolbarChips(doc) {
+    const srcLabel = getSourceLabel(doc.source);
+    const modeLabel = doc.is_syllable
+      ? t('lyrics.modeSyllable')
+      : doc.is_synced
+        ? t('lyrics.modeLine')
+        : t('lyrics.modePlain');
+    sourceChipEl.textContent = `${srcLabel} · ${modeLabel}`;
+    sourceChipEl.classList.remove('hidden');
+
+    if (doc.is_synced && Number(doc.offset_ms || 0) !== 0) {
+      offsetChipEl.textContent = t('lyrics.offsetChip', { offset: formatOffsetLabel(doc.offset_ms) });
+      offsetChipEl.classList.remove('hidden');
+    } else {
+      offsetChipEl.classList.add('hidden');
+    }
+  }
+
+  function syncNoticeTexts() {
+    if (stageState.loading) {
+      emptyIconEl.setAttribute('name', 'hourglass_empty');
+      emptyTitleEl.textContent = t('lyrics.loadingTitle');
+      emptyDescEl.textContent = t('lyrics.loadingDesc');
+      return;
+    }
+    const isInst = stageState.doc?.status === 'instrumental';
+    emptyIconEl.setAttribute('name', isInst ? 'piano' : 'lyrics--outlined');
+    emptyTitleEl.textContent = isInst ? t('lyrics.instrumentalTitle') : t('lyrics.emptyTitle');
+    emptyDescEl.textContent = isInst ? t('lyrics.instrumentalDesc') : t('lyrics.emptyDesc');
+  }
+
   function renderLinesDom() {
     listEl.innerHTML = '';
     stageState.lineRefs = [];
@@ -234,9 +270,7 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
     if (stageState.loading) {
       viewportEl.classList.add('hidden');
       emptyEl.classList.remove('hidden');
-      emptyIconEl.setAttribute('name', 'hourglass_empty');
-      emptyTitleEl.textContent = '正在加载歌词...';
-      emptyDescEl.textContent = '从本地曲库缓存读取中';
+      syncNoticeTexts();
       sourceChipEl.classList.add('hidden');
       offsetChipEl.classList.add('hidden');
       plainChipEl.classList.add('hidden');
@@ -251,12 +285,7 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
     if (!hasLyrics) {
       viewportEl.classList.add('hidden');
       emptyEl.classList.remove('hidden');
-      emptyIconEl.setAttribute('name', doc?.status === 'instrumental' ? 'piano' : 'lyrics--outlined');
-      emptyTitleEl.textContent = doc?.status === 'instrumental' ? '纯音乐，请欣赏' : '暂无歌词';
-      emptyDescEl.textContent =
-        doc?.status === 'instrumental'
-          ? '该曲目为纯音乐伴奏'
-          : '可在 8080 管理后台自动匹配或导入逐字歌词';
+      syncNoticeTexts();
       sourceChipEl.classList.add('hidden');
       offsetChipEl.classList.add('hidden');
       plainChipEl.classList.add('hidden');
@@ -269,17 +298,7 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
     emptyEl.classList.add('hidden');
     viewportEl.classList.remove('hidden');
 
-    const srcLabel = SOURCE_LABELS[doc.source] || doc.source || '歌词';
-    const modeLabel = doc.is_syllable ? '逐字' : doc.is_synced ? '逐行' : '文本';
-    sourceChipEl.textContent = `${srcLabel} · ${modeLabel}`;
-    sourceChipEl.classList.remove('hidden');
-
-    if (doc.is_synced && Number(doc.offset_ms || 0) !== 0) {
-      offsetChipEl.textContent = `偏移 ${formatOffsetLabel(doc.offset_ms)}`;
-      offsetChipEl.classList.remove('hidden');
-    } else {
-      offsetChipEl.classList.add('hidden');
-    }
+    syncToolbarChips(doc);
 
     plainChipEl.classList.toggle('hidden', Boolean(doc.is_synced));
     transBtnEl.classList.toggle('hidden', !doc.has_translation);
@@ -625,12 +644,25 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
     stageState.mediaProvider = fn;
   }
 
+  function refreshLocale() {
+    syncStaticStageLabels();
+    const doc = stageState.doc;
+    const lines = Array.isArray(doc?.lines) ? doc.lines : [];
+    const hasLyrics = Boolean(!stageState.loading && doc && doc.status !== 'none' && lines.length > 0);
+    if (hasLyrics) {
+      syncToolbarChips(doc);
+    } else {
+      syncNoticeTexts();
+    }
+  }
+
   function destroy() {
     stopLoop();
     clearBrowsingLock(false);
     document.removeEventListener('visibilitychange', onVisibilityChange);
   }
 
+  syncStaticStageLabels();
   syncToggleButtons();
 
   return {
@@ -640,6 +672,7 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
     setVisible,
     setMediaProvider,
     syncNow,
+    refreshLocale,
     destroy,
   };
 }

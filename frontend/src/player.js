@@ -9,6 +9,15 @@ import './styles/player.css';
 import './styles/lyrics.css';
 
 import { snackbar } from 'mdui/functions/snackbar.js';
+import {
+  applyI18nToDom,
+  getLocale,
+  initI18n,
+  localizeClassName,
+  onLocaleChange,
+  setLocale,
+  t,
+} from './i18n/index.js';
 import { createLyricsBackdrop } from './lyrics/lyricsBackdrop.js';
 import { createLyricsStage } from './lyrics/lyricsStage.js';
 import {
@@ -54,6 +63,7 @@ const liveLabelEl = document.getElementById('player-live-label');
 const colorMenuEl = document.getElementById('player-color-menu');
 const themeMenuEl = document.getElementById('player-theme-menu');
 const themeBtnEl = document.getElementById('player-theme-btn');
+const langMenuEl = document.getElementById('player-lang-menu');
 const shortcutsBtnEl = document.getElementById('shortcuts-btn');
 const fullscreenBtnEl = document.getElementById('fullscreen-btn');
 const fullscreenTooltipEl = document.getElementById('fullscreen-tooltip');
@@ -123,7 +133,7 @@ const playerState = {
   visibleSongs: [],
   currentSong: null,
   settings: {
-    class_name: '班级点歌台',
+    class_name: t('app.defaultClassName'),
     public_preview: true,
   },
   isAdmin: false,
@@ -196,7 +206,17 @@ function stopMediaElement(el) {
   el.load();
 }
 
-// Theme & Chrome Initialization
+// Locale, Theme & Chrome Initialization
+const initialLocale = initI18n();
+applyI18nToDom(document);
+if (langMenuEl) {
+  langMenuEl.value = initialLocale;
+  langMenuEl.addEventListener('change', () => {
+    if (!langMenuEl.value) return;
+    setLocale(langMenuEl.value);
+  });
+}
+
 const { activeColor, activeMode } = initTheme();
 colorMenuEl.value = activeColor;
 themeMenuEl.value = activeMode;
@@ -226,8 +246,8 @@ themeMenuEl.addEventListener('change', () => {
 });
 
 function syncAppTitleAndBanner() {
-  const baseName = playerState.settings.class_name || '班级点歌台';
-  const headerText = `${baseName} · 纯播放器`;
+  const baseName = localizeClassName(playerState.settings.class_name);
+  const headerText = t('player.brandTitle', { name: baseName });
   appTitleEl.textContent = headerText;
 
   if (playerState.currentSong) {
@@ -248,12 +268,12 @@ function syncSseBadge(status) {
   liveDotEl.classList.remove('connected', 'reconnecting');
   if (status === 'connected') {
     liveDotEl.classList.add('connected');
-    liveLabelEl.textContent = '实时同步';
+    liveLabelEl.textContent = t('sse.connected');
   } else if (status === 'reconnecting') {
     liveDotEl.classList.add('reconnecting');
-    liveLabelEl.textContent = '重连中...';
+    liveLabelEl.textContent = t('sse.reconnecting');
   } else {
-    liveLabelEl.textContent = '连接中...';
+    liveLabelEl.textContent = t('sse.connecting');
   }
 }
 
@@ -379,7 +399,9 @@ function applyLyricsLayoutMode(enabled, { syncDrawer = true, animate = false } =
 
   lyricsToggleBtnEl.variant = playerState.lyricsEnabled ? 'tonal' : 'standard';
   lyricsToggleBtnEl.icon = playerState.lyricsEnabled ? 'lyrics' : 'lyrics--outlined';
-  lyricsToggleTooltipEl.content = playerState.lyricsEnabled ? '收起歌词 (G)' : '展开歌词 (G)';
+  lyricsToggleTooltipEl.content = playerState.lyricsEnabled
+    ? t('player.lyricsCollapse')
+    : t('player.lyricsExpand');
 
   if (shouldAnimate && firstPlayerRect && stagePlayerPaneEl) {
     const lastPlayerRect = stagePlayerPaneEl.getBoundingClientRect();
@@ -536,14 +558,18 @@ playlistDrawerEl.addEventListener('close', syncDrawerToggleBtn);
 playlistDrawerEl.addEventListener('closed', syncDrawerToggleBtn);
 
 // Mode, Speed, Volume Sync
-const MODE_META = {
-  list: { icon: 'repeat', label: '列表循环 (L)' },
-  single: { icon: 'repeat_one', label: '单曲循环 (L)' },
-  shuffle: { icon: 'shuffle', label: '随机播放 (L)' },
-};
+function getModeMeta(mode) {
+  if (mode === 'single') {
+    return { icon: 'repeat_one', label: t('player.modeSingle') };
+  }
+  if (mode === 'shuffle') {
+    return { icon: 'shuffle', label: t('player.modeShuffle') };
+  }
+  return { icon: 'repeat', label: t('player.modeList') };
+}
 
 function syncPlayModeUI() {
-  const meta = MODE_META[playerState.playMode] || MODE_META.list;
+  const meta = getModeMeta(playerState.playMode);
   modeBtnEl.icon = meta.icon;
   modeTooltipEl.content = meta.label;
 }
@@ -580,16 +606,16 @@ function applyVolumeAndMute(volPercent, isMuted) {
 
   if (playerState.muted || clamped === 0) {
     muteBtnEl.icon = 'volume_off';
-    muteTooltipEl.content = '取消静音 (M)';
+    muteTooltipEl.content = t('player.unmuteTooltip');
   } else if (clamped < 35) {
     muteBtnEl.icon = 'volume_mute';
-    muteTooltipEl.content = '静音 (M)';
+    muteTooltipEl.content = t('player.muteTooltip');
   } else if (clamped < 70) {
     muteBtnEl.icon = 'volume_down';
-    muteTooltipEl.content = '静音 (M)';
+    muteTooltipEl.content = t('player.muteTooltip');
   } else {
     muteBtnEl.icon = 'volume_up';
-    muteTooltipEl.content = '静音 (M)';
+    muteTooltipEl.content = t('player.muteTooltip');
   }
 }
 
@@ -648,13 +674,17 @@ function renderPlaylist() {
   const totalCount = playerState.allSongs.length;
   const visibleCount = playerState.visibleSongs.length;
   playlistCountPillEl.textContent =
-    visibleCount === totalCount ? `${totalCount} 首` : `${visibleCount} / ${totalCount} 首`;
+    visibleCount === totalCount
+      ? t('player.playlistCountSingle', { total: totalCount })
+      : t('player.playlistCountFiltered', { visible: visibleCount, total: totalCount });
 
   if (visibleCount === 0) {
     playlistListEl.innerHTML = '';
     playlistEmptyEl.classList.remove('hidden');
     const hasFilters = Boolean(playerState.searchQuery.trim() || playerState.mediaFilter !== 'all');
-    playlistEmptyTextEl.textContent = hasFilters ? '没有符合筛选条件的曲目' : '曲库暂时为空';
+    playlistEmptyTextEl.textContent = hasFilters
+      ? t('player.playlistEmptyFiltered')
+      : t('player.playlistEmptyLibrary');
     playlistClearFilterBtnEl.classList.toggle('hidden', !hasFilters);
     updateTrackIndexLabel();
     return;
@@ -668,7 +698,7 @@ function renderPlaylist() {
       const isActive = song.id === activeId;
       const thumb = escapeHtml(song.thumbnail || FALLBACK_COVER);
       const dur = formatDuration(song.duration) || '--:--';
-      const subParts = [song.artist, `${song.requester} 点播`].filter(Boolean);
+      const subParts = [song.artist, t('common.requestedBy', { requester: song.requester })].filter(Boolean);
       const fmt = formatLabel(song.format);
 
       return `
@@ -678,7 +708,7 @@ function renderPlaylist() {
               <img
                 class="track-thumb"
                 src="${thumb}"
-                alt="封面"
+                alt="${escapeHtml(t('common.coverAlt'))}"
                 loading="lazy"
                 referrerpolicy="no-referrer"
                 data-cover-img
@@ -730,20 +760,21 @@ playlistListEl.addEventListener('click', (event) => {
 
 // Stage Rendering & Song Loading
 function renderStageMetadata(song) {
-  stageTitleEl.textContent = song.title || '未知曲目';
+  stageTitleEl.textContent = song.title || t('common.unknownTrack');
 
   const metaParts = [];
   if (song.artist) {
     metaParts.push(`<span>${escapeHtml(song.artist)}</span>`);
   }
-  metaParts.push(`<span class="meta-pill">${escapeHtml(song.platform || '媒体')}</span>`);
+  metaParts.push(`<span class="meta-pill">${escapeHtml(song.platform || t('common.media'))}</span>`);
   const sizeText = formatFileSize(song.file_size);
   metaParts.push(
     `<span class="meta-pill">${escapeHtml(formatLabel(song.format))}${sizeText ? ` · ${escapeHtml(sizeText)}` : ''}</span>`,
   );
   stageMetaRowEl.innerHTML = metaParts.join('');
 
-  const dedicationParts = [`<span><strong>${escapeHtml(song.requester)}</strong> 点播</span>`];
+  const escapedRequester = `<strong>${escapeHtml(song.requester)}</strong>`;
+  const dedicationParts = [t('common.requestedBy', { requester: escapedRequester })];
   if (song.message) {
     dedicationParts.push(`<span>“${escapeHtml(song.message)}”</span>`);
   }
@@ -765,7 +796,7 @@ function renderStageMetadata(song) {
 function updatePlaybackUIState(playing) {
   playerState.isPlaying = Boolean(playing);
   playFabEl.icon = playing ? 'pause' : 'play_arrow';
-  playTooltipEl.content = playing ? '暂停 (Space)' : '播放 (Space)';
+  playTooltipEl.content = playing ? t('player.pauseTooltip') : t('player.playTooltip');
   audioArtWrapEl.classList.toggle('is-playing', playing);
   lyricsBackdrop.setPlaying(playing);
   lyricsStage.setPlaying(playing);
@@ -872,7 +903,7 @@ function loadSong(song, { autoplay = false, pushHistory = true } = {}) {
 
   if (autoplay && accessible) {
     activeMedia.play().catch(() => {
-      snackbar({ message: '浏览器拦截了自动播放，请点击播放按钮', placement: 'top' });
+      snackbar({ message: t('miniPlayer.autoplayBlocked'), placement: 'top' });
     });
   }
 }
@@ -881,7 +912,7 @@ function loadSong(song, { autoplay = false, pushHistory = true } = {}) {
 function togglePlayPause() {
   if (!playerState.currentSong) return;
   if (!canAccessMedia()) {
-    snackbar({ message: '管理员已关闭公开试听权限', placement: 'top' });
+    snackbar({ message: t('player.publicPreviewClosedToast'), placement: 'top' });
     return;
   }
 
@@ -893,7 +924,7 @@ function togglePlayPause() {
 
   if (media.paused) {
     media.play().catch(() => {
-      snackbar({ message: '无法启动播放，请检查浏览器音频权限', placement: 'top' });
+      snackbar({ message: t('player.playbackDeniedToast'), placement: 'top' });
     });
   } else {
     media.pause();
@@ -1030,9 +1061,9 @@ function bindMediaEvents(el) {
     setBuffering(false);
     updatePlaybackUIState(false);
     playerState.consecutiveErrors += 1;
-    const title = playerState.currentSong?.title || '当前曲目';
+    const title = playerState.currentSong?.title || t('player.currentTrackFallback');
     snackbar({
-      message: `《${title}》加载失败，请检查文件状态或权限`,
+      message: t('player.mediaLoadFailed', { title }),
       placement: 'top',
     });
   });
@@ -1119,8 +1150,8 @@ nextBtnEl.addEventListener('click', () => playNext({ autoEnded: false }));
 modeBtnEl.addEventListener('click', () => {
   const next = nextPlayMode(playerState.playMode);
   setPlayMode(next);
-  const label = MODE_META[next]?.label?.replace(/\s*\(L\)$/, '') || next;
-  snackbar({ message: `播放模式：${label}`, placement: 'top' });
+  const label = getModeMeta(next).label.replace(/\s*\(L\)$/, '') || next;
+  snackbar({ message: t('player.playModeToast', { label }), placement: 'top' });
 });
 
 speedMenuEl.addEventListener('change', () => {
@@ -1171,13 +1202,15 @@ function togglePageFullscreen() {
   }
 }
 
-fullscreenBtnEl.addEventListener('click', togglePageFullscreen);
-
-document.addEventListener('fullscreenchange', () => {
+function syncFullscreenTooltip() {
   const isFs = Boolean(document.fullscreenElement);
   fullscreenBtnEl.icon = isFs ? 'fullscreen_exit' : 'fullscreen';
-  fullscreenTooltipEl.content = isFs ? '退出全屏 (F)' : '全屏显示 (F)';
-});
+  fullscreenTooltipEl.content = isFs ? t('player.fullscreenExit') : t('player.fullscreenEnter');
+}
+
+fullscreenBtnEl.addEventListener('click', togglePageFullscreen);
+document.addEventListener('fullscreenchange', syncFullscreenTooltip);
+syncFullscreenTooltip();
 
 videoFullscreenBtnEl.addEventListener('click', () => {
   if (videoEl.requestFullscreen) {
@@ -1198,7 +1231,7 @@ if (!document.pictureInPictureEnabled) {
         await videoEl.requestPictureInPicture();
       }
     } catch {
-      snackbar({ message: '当前视频暂无法开启画中画', placement: 'top' });
+      snackbar({ message: t('player.pipUnavailable'), placement: 'top' });
     }
   });
 }
@@ -1217,9 +1250,9 @@ function updateMediaSessionMetadata(song) {
   try {
     const artwork = song.thumbnail ? [{ src: song.thumbnail }] : [];
     navigator.mediaSession.metadata = new MediaMetadata({
-      title: song.title || '未知曲目',
-      artist: song.artist || song.requester || '班级曲库',
-      album: playerState.settings.class_name || '班级点歌台',
+      title: song.title || t('common.unknownTrack'),
+      artist: song.artist || song.requester || t('player.classLibraryArtist'),
+      album: localizeClassName(playerState.settings.class_name),
       artwork,
     });
   } catch {
@@ -1363,7 +1396,7 @@ function handleSongEvent(incomingSong) {
   renderPlaylist();
 
   if (isNewlyAdded && playerState.initialLoaded) {
-    snackbar({ message: `新曲目已入库：《${incomingSong.title}》`, placement: 'top' });
+    snackbar({ message: t('player.newSongToast', { title: incomingSong.title }), placement: 'top' });
   }
 
   if (playerState.allSongs.length === 0) {
@@ -1443,14 +1476,40 @@ stageRefreshBtnEl.addEventListener('click', async () => {
     const songs = await fetchCompletedSongs();
     applyInitialLibrary(songs, { preserveActive: true });
   } catch (err) {
-    snackbar({ message: err.message || '刷新曲库失败', placement: 'top' });
+    snackbar({ message: err.message || t('player.refreshFailed'), placement: 'top' });
   } finally {
     stageRefreshBtnEl.loading = false;
     stageRefreshBtnEl.disabled = false;
   }
 });
 
+onLocaleChange(() => {
+  applyI18nToDom(document);
+  if (langMenuEl) {
+    langMenuEl.value = getLocale();
+  }
+  const savedSpeed = String(playerState.playbackRate);
+  speedMenuEl.value = '';
+  speedMenuEl.value = savedSpeed;
+
+  syncAppTitleAndBanner();
+  syncSseBadge(playerState.sseStatus);
+  syncPlayModeUI();
+  applyVolumeAndMute(playerState.volume, playerState.muted);
+  updatePlaybackUIState(playerState.isPlaying);
+  applyLyricsLayoutMode(playerState.lyricsEnabled, { syncDrawer: false, animate: false });
+  syncFullscreenTooltip();
+  renderPlaylist();
+  if (playerState.currentSong) {
+    renderStageMetadata(playerState.currentSong);
+    updateMediaSessionMetadata(playerState.currentSong);
+  }
+  lyricsStage.refreshLocale();
+});
+
 // Boot Pure Player
+syncAppTitleAndBanner();
+syncSseBadge(playerState.sseStatus);
 syncPlayModeUI();
 applySpeed(playerState.playbackRate);
 applyVolumeAndMute(playerState.volume, playerState.muted);
@@ -1464,7 +1523,7 @@ fetchPlayerInitialData()
     applyInitialLibrary(songs);
   })
   .catch((err) => {
-    snackbar({ message: `加载曲库失败：${err.message}`, placement: 'top' });
+    snackbar({ message: t('player.loadLibraryFailed', { message: err.message }), placement: 'top' });
     enterEmptyStage();
   })
   .finally(() => {

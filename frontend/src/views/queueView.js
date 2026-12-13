@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.js';
 import { state } from '../state.js';
 import {
   bindCoverFallbacks,
@@ -30,8 +31,8 @@ function matchesQuery(song, query) {
 export function mountQueueView(container, { onPlaySong }) {
   container.innerHTML = `
     <header class="page-header">
-      <h1 class="page-title">班级点歌单</h1>
-      <p class="page-subtitle">实时查看每位同学的点歌审核进度、yt-dlp 下载状态与曲库队列。</p>
+      <h1 class="page-title">${escapeHtml(t('queue.title'))}</h1>
+      <p class="page-subtitle">${escapeHtml(t('queue.subtitle'))}</p>
     </header>
 
     <div class="toolbar-row">
@@ -40,18 +41,18 @@ export function mountQueueView(container, { onPlaySong }) {
         class="toolbar-search"
         variant="outlined"
         icon="search"
-        placeholder="搜索歌名、歌手、点歌人或留言"
+        placeholder="${escapeHtml(t('queue.searchPlaceholder'))}"
         value="${escapeHtml(state.queueQuery)}"
         clearable
       ></mdui-text-field>
 
       <div class="filter-group-scroll">
         <mdui-segmented-button-group id="queue-filter-group" selects="single" value="${escapeHtml(state.queueFilter)}">
-          <mdui-segmented-button value="all">全部</mdui-segmented-button>
-          <mdui-segmented-button value="pending">待审核</mdui-segmented-button>
-          <mdui-segmented-button value="active">下载中</mdui-segmented-button>
-          <mdui-segmented-button value="completed">已就绪</mdui-segmented-button>
-          <mdui-segmented-button value="closed">未通过</mdui-segmented-button>
+          <mdui-segmented-button value="all">${escapeHtml(t('queue.filterAll'))}</mdui-segmented-button>
+          <mdui-segmented-button value="pending">${escapeHtml(t('queue.filterPending'))}</mdui-segmented-button>
+          <mdui-segmented-button value="active">${escapeHtml(t('queue.filterActive'))}</mdui-segmented-button>
+          <mdui-segmented-button value="completed">${escapeHtml(t('queue.filterCompleted'))}</mdui-segmented-button>
+          <mdui-segmented-button value="closed">${escapeHtml(t('queue.filterClosed'))}</mdui-segmented-button>
         </mdui-segmented-button-group>
       </div>
     </div>
@@ -91,7 +92,7 @@ export function renderQueueList(container, { onPlaySong }) {
     listEl.innerHTML = `
       <div class="empty-state">
         <mdui-icon name="queue_music--outlined"></mdui-icon>
-        <p>${state.songs.length === 0 ? '点歌单暂时为空' : '没有符合筛选条件的点歌记录'}</p>
+        <p>${escapeHtml(state.songs.length === 0 ? t('queue.emptyAll') : t('queue.emptyFiltered'))}</p>
       </div>
     `;
     return;
@@ -112,7 +113,7 @@ export function renderQueueList(container, { onPlaySong }) {
         <mdui-card variant="outlined" class="song-card" data-song-card="${song.id}">
           <div class="song-card-main">
             <div class="song-thumb-wrap">
-              <img class="song-thumb" src="${thumb}" alt="封面" referrerpolicy="no-referrer" data-cover-img />
+              <img class="song-thumb" src="${thumb}" alt="${escapeHtml(t('common.coverAlt'))}" referrerpolicy="no-referrer" data-cover-img />
               ${dur ? `<span class="song-duration-tag">${escapeHtml(dur)}</span>` : ''}
             </div>
 
@@ -126,9 +127,9 @@ export function renderQueueList(container, { onPlaySong }) {
               </div>
 
               <div class="song-meta-line">
-                <span class="platform-tag">${escapeHtml(song.platform || '媒体')}</span>
+                <span class="platform-tag">${escapeHtml(song.platform || t('common.media'))}</span>
                 ${song.artist ? `<span>${escapeHtml(song.artist)}</span>` : ''}
-                <span>点歌人：${escapeHtml(song.requester)}</span>
+                <span>${escapeHtml(t('queue.requesterPrefix', { requester: song.requester }))}</span>
                 <span>${escapeHtml(formatRelativeTime(song.created_at))}</span>
                 ${song.status === 'completed' ? `<span>${escapeHtml(formatLabel(song.format))}${size ? ` · ${escapeHtml(size)}` : ''}</span>` : ''}
               </div>
@@ -138,14 +139,14 @@ export function renderQueueList(container, { onPlaySong }) {
               ${song.status === 'rejected' && song.reject_reason ? `
                 <div class="song-reject-note">
                   <mdui-icon name="info_outline"></mdui-icon>
-                  <span>未通过原因：${escapeHtml(song.reject_reason)}</span>
+                  <span>${escapeHtml(t('queue.rejectReasonPrefix', { reason: song.reject_reason }))}</span>
                 </div>
               ` : ''}
 
               ${song.status === 'failed' && song.error_message ? `
                 <div class="song-reject-note">
                   <mdui-icon name="warning_amber"></mdui-icon>
-                  <span>下载异常：等待管理员重试</span>
+                  <span>${escapeHtml(t('queue.downloadErrorHint'))}</span>
                 </div>
               ` : ''}
             </div>
@@ -154,7 +155,7 @@ export function renderQueueList(container, { onPlaySong }) {
           ${(isDownloading || isQueued) ? `
             <div class="progress-strip">
               <div class="progress-caption">
-                <span data-song-progress-text="${song.id}">${escapeHtml(song.progress_text || (isQueued ? '等待下载...' : '正在下载...'))}</span>
+                <span data-song-progress-text="${song.id}">${escapeHtml(song.progress_text || (isQueued ? t('queue.waitingDownload') : t('queue.downloadingFallback')))}</span>
                 <span>${escapeHtml(formatLabel(song.format))}</span>
               </div>
               ${isQueued
@@ -165,14 +166,14 @@ export function renderQueueList(container, { onPlaySong }) {
 
           <div class="song-actions-row">
             <mdui-button variant="text" icon="open_in_new" href="${escapeHtml(song.url)}" target="_blank" rel="noopener noreferrer">
-              原链接
+              ${escapeHtml(t('queue.sourceLink'))}
             </mdui-button>
             ${song.status === 'completed' && canAccessFile ? `
               <mdui-button variant="tonal" icon="play_arrow" data-play-song-id="${song.id}">
-                试听
+                ${escapeHtml(t('queue.preview'))}
               </mdui-button>
               <mdui-button variant="outlined" icon="download" href="/api/songs/${song.id}/file?download=1">
-                下载
+                ${escapeHtml(t('common.download'))}
               </mdui-button>
             ` : ''}
           </div>

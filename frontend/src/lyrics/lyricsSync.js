@@ -1,3 +1,5 @@
+import { t } from '../i18n/index.js';
+
 export const INTERLUDE_GAP_MS = 4000;
 export const INTERLUDE_EXIT_MS = 620;
 export const LONG_SYLLABLE_MS = 700;
@@ -186,7 +188,7 @@ export function computeLyricsFrame(lyricsDoc, mediaTimeSec) {
 /**
  * Format millisecond offset into human-readable label (e.g. "+0.2s（提前）").
  */
-export function formatOffsetLabel(offsetMs) {
+export function formatOffsetLabel(offsetMs, locale = null) {
   const num = Number(offsetMs || 0);
   if (!Number.isFinite(num) || Math.round(num) === 0) {
     return '0.0s';
@@ -195,6 +197,8 @@ export function formatOffsetLabel(offsetMs) {
   if (tenths === 0) {
     return '0.0s';
   }
-  const absFormatted = (tenths / 10).toFixed(1);
-  return num > 0 ? `+${absFormatted}s（提前）` : `-${absFormatted}s（延后）`;
+  const seconds = (tenths / 10).toFixed(1);
+  return num > 0
+    ? t('lyrics.offsetEarly', { seconds }, locale)
+    : t('lyrics.offsetLate', { seconds }, locale);
 }

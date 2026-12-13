@@ -8,16 +8,18 @@ import {
   searchAdminLyricsApi,
   updateAdminLyricsOffsetApi,
 } from '../api.js';
+import { applyI18nToDom, t } from '../i18n/index.js';
 import { formatOffsetLabel } from '../lyrics/lyricsSync.js';
 import { escapeHtml, formatDuration } from '../utils.js';
 
-const PROVIDER_LABELS = {
-  qq: 'QQ音乐',
-  netease: '网易云音乐',
-  kugou: '酷狗音乐',
-  lrclib: 'LRCLIB',
-  upload: '本地导入',
-};
+const KNOWN_PROVIDERS = new Set(['qq', 'netease', 'kugou', 'lrclib', 'upload']);
+
+function getProviderLabel(provider) {
+  if (KNOWN_PROVIDERS.has(provider)) {
+    return t(`lyrics.provider.${provider}`);
+  }
+  return provider || t('lyricsDialog.unknownSource');
+}
 
 function uint8ToBase64(bytes) {
   let binary = '';
@@ -30,13 +32,20 @@ function uint8ToBase64(bytes) {
 
 function summarizeStoredLyrics(doc) {
   if (!doc || doc.status === 'none') {
-    return '当前未配置歌词';
+    return t('lyricsDialog.noneStored');
   }
-  const src = PROVIDER_LABELS[doc.source] || doc.source || '未知';
-  const kind = doc.is_syllable ? '逐字歌词' : doc.is_synced ? '逐行歌词' : '纯文本歌词';
+  const src = getProviderLabel(doc.source);
+  const kind = doc.is_syllable
+    ? t('lyricsDialog.kindSyllable')
+    : doc.is_synced
+      ? t('lyricsDialog.kindLine')
+      : t('lyricsDialog.kindPlain');
   const fmt = (doc.format || '').toUpperCase();
-  const titlePart = doc.matched_title
-    ? ` · 匹配：${doc.matched_title}${doc.matched_artist ? ` - ${doc.matched_artist}` : ''}`
+  const matchedName = doc.matched_title
+    ? `${doc.matched_title}${doc.matched_artist ? ` - ${doc.matched_artist}` : ''}`
+    : '';
+  const titlePart = matchedName
+    ? t('lyricsDialog.matchedPart', { title: matchedName })
     : '';
   return `${kind} · ${src}${fmt ? ` (${fmt})` : ''}${titlePart}`;
 }
@@ -47,15 +56,15 @@ function renderCandidateBadge(cand, preview) {
     type = preview.is_syllable ? 'syllable' : preview.is_synced ? 'line' : 'plain';
   }
   if (type === 'syllable') {
-    return '<span class="lyrics-syl-tag">逐字</span>';
+    return `<span class="lyrics-syl-tag">${escapeHtml(t('lyrics.modeSyllable'))}</span>`;
   }
   if (type === 'line') {
-    return '<span class="lyrics-lrc-tag">逐行</span>';
+    return `<span class="lyrics-lrc-tag">${escapeHtml(t('lyrics.modeLine'))}</span>`;
   }
   if (type === 'plain') {
-    return '<span class="lyrics-lrc-tag">纯文本</span>';
+    return `<span class="lyrics-lrc-tag">${escapeHtml(t('admin.lyricsPlainShort'))}</span>`;
   }
-  return '<span class="lyrics-unknown-tag">待检测</span>';
+  return `<span class="lyrics-unknown-tag">${escapeHtml(t('lyricsDialog.badgeUnknown'))}</span>`;
 }
 
 export function initAdminLyricsDialog(dialogEl) {
@@ -64,6 +73,9 @@ export function initAdminLyricsDialog(dialogEl) {
   let candidates = [];
   let activeTab = 'search';
   let previewCache = new Map();
+  let statusPhase = 'idle'; // 'idle' | 'reading' | 'error'
+  let candidatePhase = 'idle'; // 'idle' | 'searching' | 'empty' | 'error' | 'list'
+  let candidateError = '';
 
   dialogEl.innerHTML = `
     <div class="lyrics-dialog-body">
@@ -71,20 +83,23 @@ export function initAdminLyricsDialog(dialogEl) {
         <div class="lyrics-current-row">
           <div class="lyrics-current-info">
             <div class="lyrics-song-name" id="admin-lyr-song-name">-</div>
-            <div class="lyrics-status-text" id="admin-lyr-status">加载中...</div>
+            <div class="lyrics-status-text" id="admin-lyr-status" data-i18n="lyricsDialog.loadingStatus">載入中...</div>
           </div>
           <div class="lyrics-current-actions">
-            <mdui-button variant="tonal" icon="auto_awesome" id="admin-lyr-auto-btn">一键匹配</mdui-button>
-            <mdui-button variant="text" icon="delete_outline" id="admin-lyr-clear-btn">清除</mdui-button>
+            <mdui-button variant="tonal" icon="auto_awesome" id="admin-lyr-auto-btn" data-i18n="lyricsDialog.autoMatchBtn">一鍵配對</mdui-button>
+            <mdui-button variant="text" icon="delete_outline" id="admin-lyr-clear-btn" data-i18n="lyricsDialog.clearBtn">清除</mdui-button>
           </div>
         </div>
 
         <div class="lyrics-offset-row" id="admin-lyr-offset-row">
-          <span class="lyrics-offset-label">时间轴偏移：<strong id="admin-lyr-offset-val">0.0s</strong></span>
+          <span class="lyrics-offset-label">
+            <span data-i18n="lyricsDialog.offsetLabel">時間軸偏移：</span>
+            <strong id="admin-lyr-offset-val">0.0s</strong>
+          </span>
           <div class="lyrics-offset-btns">
             <mdui-button variant="outlined" size="small" data-offset-delta="-500">-0.5s</mdui-button>
             <mdui-button variant="outlined" size="small" data-offset-delta="-100">-0.1s</mdui-button>
-            <mdui-button variant="text" size="small" id="admin-lyr-offset-reset">归零</mdui-button>
+            <mdui-button variant="text" size="small" id="admin-lyr-offset-reset" data-i18n="lyricsDialog.offsetReset">歸零</mdui-button>
             <mdui-button variant="outlined" size="small" data-offset-delta="100">+0.1s</mdui-button>
             <mdui-button variant="outlined" size="small" data-offset-delta="500">+0.5s</mdui-button>
           </div>
@@ -92,8 +107,8 @@ export function initAdminLyricsDialog(dialogEl) {
       </div>
 
       <mdui-tabs id="admin-lyr-tabs" value="search">
-        <mdui-tab value="search" icon="search">多源在线搜索</mdui-tab>
-        <mdui-tab value="import" icon="upload_file">本地文件 / 文本导入</mdui-tab>
+        <mdui-tab value="search" icon="search" data-i18n="lyricsDialog.tabSearch">多源線上搜尋</mdui-tab>
+        <mdui-tab value="import" icon="upload_file" data-i18n="lyricsDialog.tabImport">本地檔案 / 文字匯入</mdui-tab>
       </mdui-tabs>
 
       <div id="admin-lyr-panel-search" class="lyrics-panel">
@@ -101,11 +116,12 @@ export function initAdminLyricsDialog(dialogEl) {
           <mdui-text-field
             id="admin-lyr-query"
             variant="outlined"
-            label="搜索关键词（歌名 / 歌手）"
+            label="搜尋關鍵字（歌名 / 歌手）"
+            data-i18n-label="lyricsDialog.searchLabel"
             clearable
             class="lyrics-search-input"
           ></mdui-text-field>
-          <mdui-button type="submit" variant="filled" icon="search" id="admin-lyr-search-btn">搜索</mdui-button>
+          <mdui-button type="submit" variant="filled" icon="search" id="admin-lyr-search-btn" data-i18n="lyricsDialog.searchBtn">搜尋</mdui-button>
         </form>
         <div id="admin-lyr-candidates" class="lyrics-candidate-list"></div>
       </div>
@@ -113,8 +129,8 @@ export function initAdminLyricsDialog(dialogEl) {
       <div id="admin-lyr-panel-import" class="lyrics-panel hidden">
         <div id="admin-lyr-dropzone" class="lyrics-dropzone" tabindex="0">
           <mdui-icon name="upload_file"></mdui-icon>
-          <div>点击选择或拖拽歌词文件到此处</div>
-          <div class="lyrics-drop-hint">支持 .ttml / .yrc / .qrc / .krc（含加密二进制）/ .lrc / .txt（≤ 512KB）</div>
+          <div data-i18n="lyricsDialog.dropPrompt">點擊選擇或拖曳歌詞檔案到此處</div>
+          <div class="lyrics-drop-hint" data-i18n="lyricsDialog.dropHint">支援 .ttml / .yrc / .qrc / .krc（含加密二進位）/ .lrc / .txt（≤ 512KB）</div>
           <input
             type="file"
             id="admin-lyr-file-input"
@@ -124,29 +140,38 @@ export function initAdminLyricsDialog(dialogEl) {
         </div>
 
         <div class="lyrics-import-controls">
-          <mdui-select id="admin-lyr-format-hint" variant="outlined" label="格式识别" value="auto">
-            <mdui-menu-item value="auto">自动识别</mdui-menu-item>
-            <mdui-menu-item value="ttml">Apple Music TTML</mdui-menu-item>
-            <mdui-menu-item value="yrc">网易云 YRC</mdui-menu-item>
-            <mdui-menu-item value="qrc">QQ音乐 QRC</mdui-menu-item>
-            <mdui-menu-item value="krc">酷狗 KRC</mdui-menu-item>
-            <mdui-menu-item value="lyricify">Lyricify Syllable</mdui-menu-item>
-            <mdui-menu-item value="lrc">标准 / 增强 LRC</mdui-menu-item>
-            <mdui-menu-item value="plain">纯文本歌词</mdui-menu-item>
+          <mdui-select
+            id="admin-lyr-format-hint"
+            variant="outlined"
+            label="格式辨識"
+            data-i18n-label="lyricsDialog.formatLabel"
+            value="auto"
+          >
+            <mdui-menu-item value="auto" data-i18n="lyricsDialog.fmtAuto">自動辨識</mdui-menu-item>
+            <mdui-menu-item value="ttml" data-i18n="lyricsDialog.fmtTtml">Apple Music TTML</mdui-menu-item>
+            <mdui-menu-item value="yrc" data-i18n="lyricsDialog.fmtYrc">網易雲 YRC</mdui-menu-item>
+            <mdui-menu-item value="qrc" data-i18n="lyricsDialog.fmtQrc">QQ音樂 QRC</mdui-menu-item>
+            <mdui-menu-item value="krc" data-i18n="lyricsDialog.fmtKrc">酷狗 KRC</mdui-menu-item>
+            <mdui-menu-item value="lyricify" data-i18n="lyricsDialog.fmtLyricify">Lyricify Syllable</mdui-menu-item>
+            <mdui-menu-item value="lrc" data-i18n="lyricsDialog.fmtLrc">標準 / 增強 LRC</mdui-menu-item>
+            <mdui-menu-item value="plain" data-i18n="lyricsDialog.fmtPlain">純文字歌詞</mdui-menu-item>
           </mdui-select>
-          <mdui-button variant="filled" icon="save" id="admin-lyr-import-btn">解析并保存文本</mdui-button>
+          <mdui-button variant="filled" icon="save" id="admin-lyr-import-btn" data-i18n="lyricsDialog.importBtn">解析並儲存文字</mdui-button>
         </div>
 
         <mdui-text-field
           id="admin-lyr-raw-text"
           variant="outlined"
-          label="或在此直接粘贴歌词文本"
+          label="或在此直接貼上歌詞文字"
+          data-i18n-label="lyricsDialog.rawTextLabel"
           rows="6"
         ></mdui-text-field>
       </div>
     </div>
-    <mdui-button slot="action" variant="text" id="admin-lyr-close-btn">关闭</mdui-button>
+    <mdui-button slot="action" variant="text" id="admin-lyr-close-btn" data-i18n="common.close">關閉</mdui-button>
   `;
+
+  applyI18nToDom(dialogEl);
 
   const songNameEl = dialogEl.querySelector('#admin-lyr-song-name');
   const statusEl = dialogEl.querySelector('#admin-lyr-status');
@@ -174,7 +199,13 @@ export function initAdminLyricsDialog(dialogEl) {
   });
 
   function renderCurrentStatus() {
-    statusEl.textContent = summarizeStoredLyrics(currentDoc);
+    if (statusPhase === 'reading') {
+      statusEl.textContent = t('lyricsDialog.readingStatus');
+    } else if (statusPhase === 'error') {
+      statusEl.textContent = t('lyricsDialog.readStatusFailed');
+    } else {
+      statusEl.textContent = summarizeStoredLyrics(currentDoc);
+    }
     const hasSynced = Boolean(currentDoc && currentDoc.status !== 'none' && currentDoc.is_synced);
     offsetRowEl.classList.toggle('hidden', !hasSynced);
     clearBtn.disabled = !currentDoc || currentDoc.status === 'none';
@@ -193,18 +224,37 @@ export function initAdminLyricsDialog(dialogEl) {
   });
 
   function renderCandidates() {
+    if (candidatePhase === 'searching') {
+      candidatesEl.innerHTML = `<div class="lyrics-empty-hint">${escapeHtml(t('lyricsDialog.searching'))}</div>`;
+      return;
+    }
+    if (candidatePhase === 'empty') {
+      candidatesEl.innerHTML = `<div class="lyrics-empty-hint">${escapeHtml(t('lyricsDialog.noCandidates'))}</div>`;
+      return;
+    }
+    if (candidatePhase === 'error') {
+      candidatesEl.innerHTML = `<div class="lyrics-empty-hint">${escapeHtml(candidateError || t('lyricsDialog.searchFailed'))}</div>`;
+      return;
+    }
     if (!candidates.length) {
-      candidatesEl.innerHTML = `<div class="lyrics-empty-hint">输入歌名点击「搜索」查看多平台逐字歌词候选</div>`;
+      candidatesEl.innerHTML = `<div class="lyrics-empty-hint">${escapeHtml(t('lyricsDialog.searchHint'))}</div>`;
       return;
     }
 
     candidatesEl.innerHTML = candidates
       .map((cand, idx) => {
         const key = `${cand.provider}:${cand.candidate_id}`;
-        const providerLabel = PROVIDER_LABELS[cand.provider] || cand.provider;
+        const providerLabel = getProviderLabel(cand.provider);
         const durSec = cand.duration_ms ? Math.round(cand.duration_ms / 1000) : null;
         const durLabel = durSec ? formatDuration(durSec) : '--:--';
         const preview = previewCache.get(key);
+        const previewHeading = preview
+          ? preview.is_syllable
+            ? t('lyricsDialog.previewSyllable')
+            : preview.is_synced
+              ? t('lyricsDialog.previewLine')
+              : t('lyricsDialog.previewPlain')
+          : '';
 
         return `
           <div class="lyrics-cand-item" data-cand-idx="${idx}">
@@ -212,25 +262,24 @@ export function initAdminLyricsDialog(dialogEl) {
               <div class="lyrics-cand-meta">
                 <div class="lyrics-cand-title">
                   <span class="lyrics-provider-tag">${escapeHtml(providerLabel)}</span>
-                  <strong>${escapeHtml(cand.title || '未知曲目')}</strong>
+                  <strong>${escapeHtml(cand.title || t('common.unknownTrack'))}</strong>
                   ${renderCandidateBadge(cand, preview)}
                 </div>
                 <div class="lyrics-cand-sub">
-                  ${escapeHtml(cand.artist || '未知歌手')}
+                  ${escapeHtml(cand.artist || t('common.unknownArtist'))}
                   ${cand.album ? ` · ${escapeHtml(cand.album)}` : ''}
-                  · ${escapeHtml(durLabel)} · 匹配度 ${Math.round(cand.score || 0)}
+                  · ${escapeHtml(durLabel)} · ${escapeHtml(t('lyricsDialog.score', { score: Math.round(cand.score || 0) }))}
                 </div>
               </div>
               <div class="lyrics-cand-actions">
-                <mdui-button variant="text" size="small" data-preview-idx="${idx}">预览</mdui-button>
-                <mdui-button variant="filled" size="small" data-apply-idx="${idx}">应用</mdui-button>
+                <mdui-button variant="text" size="small" data-preview-idx="${idx}">${escapeHtml(t('lyricsDialog.previewBtn'))}</mdui-button>
+                <mdui-button variant="filled" size="small" data-apply-idx="${idx}">${escapeHtml(t('lyricsDialog.applyBtn'))}</mdui-button>
               </div>
             </div>
             ${preview ? `
               <div class="lyrics-preview-box">
                 <div class="lyrics-preview-head">
-                  ${escapeHtml(preview.is_syllable ? '逐字歌词预览' : preview.is_synced ? '逐行歌词预览' : '文本预览')}
-                  （展示前 ${preview.lines.length} / ${preview.total_lines} 行）
+                  ${escapeHtml(previewHeading)}${escapeHtml(t('lyricsDialog.previewLinesCount', { shown: preview.lines.length, total: preview.total_lines }))}
                 </div>
                 <div class="lyrics-preview-lines">
                   ${preview.lines.map((ln) => `
@@ -270,7 +319,7 @@ export function initAdminLyricsDialog(dialogEl) {
           renderCandidates();
         }
       } catch (err) {
-        snackbar({ message: err.message || '预览失败', placement: 'top' });
+        snackbar({ message: err.message || t('lyricsDialog.previewFailed'), placement: 'top' });
       } finally {
         prevBtn.loading = false;
         prevBtn.disabled = false;
@@ -294,10 +343,11 @@ export function initAdminLyricsDialog(dialogEl) {
           duration_ms: cand.duration_ms ?? null,
           offset_ms: currentDoc?.offset_ms || 0,
         });
+        statusPhase = 'idle';
         renderCurrentStatus();
-        snackbar({ message: '歌词已保存并实时同步到播放器', placement: 'top' });
+        snackbar({ message: t('lyricsDialog.appliedToast'), placement: 'top' });
       } catch (err) {
-        snackbar({ message: err.message || '应用候选失败', placement: 'top' });
+        snackbar({ message: err.message || t('lyricsDialog.applyFailed'), placement: 'top' });
       } finally {
         applyBtn.loading = false;
         applyBtn.disabled = false;
@@ -310,7 +360,9 @@ export function initAdminLyricsDialog(dialogEl) {
     const q = (queryInputEl.value || '').trim();
     searchBtn.loading = true;
     searchBtn.disabled = true;
-    candidatesEl.innerHTML = `<div class="lyrics-empty-hint">正在跨平台搜索逐字歌词...</div>`;
+    candidatePhase = 'searching';
+    candidateError = '';
+    renderCandidates();
     try {
       const res = await searchAdminLyricsApi(currentSong.id, q);
       candidates = Array.isArray(res?.candidates) ? res.candidates : [];
@@ -318,13 +370,12 @@ export function initAdminLyricsDialog(dialogEl) {
         queryInputEl.value = res.query;
       }
       previewCache = new Map();
-      if (!candidates.length) {
-        candidatesEl.innerHTML = `<div class="lyrics-empty-hint">未找到匹配的候选歌词，请尝试简化关键词</div>`;
-      } else {
-        renderCandidates();
-      }
+      candidatePhase = candidates.length ? 'list' : 'empty';
+      renderCandidates();
     } catch (err) {
-      candidatesEl.innerHTML = `<div class="lyrics-empty-hint">${escapeHtml(err.message || '搜索失败')}</div>`;
+      candidatePhase = 'error';
+      candidateError = err.message || '';
+      renderCandidates();
     } finally {
       searchBtn.loading = false;
       searchBtn.disabled = false;
@@ -342,14 +393,15 @@ export function initAdminLyricsDialog(dialogEl) {
     autoBtn.disabled = true;
     try {
       currentDoc = await autoMatchAdminLyricsApi(currentSong.id);
+      statusPhase = 'idle';
       renderCurrentStatus();
       if (currentDoc?.status && currentDoc.status !== 'none') {
-        snackbar({ message: '已自动匹配并保存最佳歌词', placement: 'top' });
+        snackbar({ message: t('lyricsDialog.autoMatchedToast'), placement: 'top' });
       } else {
-        snackbar({ message: '未自动命中歌词，可尝试下方手动搜索或导入', placement: 'top' });
+        snackbar({ message: t('lyricsDialog.autoMissedToast'), placement: 'top' });
       }
     } catch (err) {
-      snackbar({ message: err.message || '自动匹配失败', placement: 'top' });
+      snackbar({ message: err.message || t('lyricsDialog.autoMatchFailed'), placement: 'top' });
     } finally {
       autoBtn.loading = false;
       autoBtn.disabled = false;
@@ -363,10 +415,11 @@ export function initAdminLyricsDialog(dialogEl) {
     try {
       await deleteAdminLyricsApi(currentSong.id);
       currentDoc = { song_id: currentSong.id, status: 'none', lines: [], offset_ms: 0 };
+      statusPhase = 'idle';
       renderCurrentStatus();
-      snackbar({ message: '已清除该歌曲的本地歌词', placement: 'top' });
+      snackbar({ message: t('lyricsDialog.clearedToast'), placement: 'top' });
     } catch (err) {
-      snackbar({ message: err.message || '清除失败', placement: 'top' });
+      snackbar({ message: err.message || t('lyricsDialog.clearFailed'), placement: 'top' });
     } finally {
       clearBtn.loading = false;
       renderCurrentStatus();
@@ -378,9 +431,10 @@ export function initAdminLyricsDialog(dialogEl) {
     const clamped = Math.max(-30000, Math.min(30000, Math.round(nextOffsetMs)));
     try {
       currentDoc = await updateAdminLyricsOffsetApi(currentSong.id, clamped);
+      statusPhase = 'idle';
       renderCurrentStatus();
     } catch (err) {
-      snackbar({ message: err.message || '更新偏移失败', placement: 'top' });
+      snackbar({ message: err.message || t('lyricsDialog.offsetFailed'), placement: 'top' });
     }
   }
 
@@ -396,7 +450,7 @@ export function initAdminLyricsDialog(dialogEl) {
   async function handleFileUpload(file) {
     if (!currentSong || !file) return;
     if (file.size > 512 * 1024) {
-      snackbar({ message: '歌词文件不能超过 512 KB', placement: 'top' });
+      snackbar({ message: t('lyricsDialog.fileTooLarge'), placement: 'top' });
       return;
     }
     const ext = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
@@ -428,10 +482,11 @@ export function initAdminLyricsDialog(dialogEl) {
     importBtn.disabled = true;
     try {
       currentDoc = await saveAdminLyricsApi(currentSong.id, payload);
+      statusPhase = 'idle';
       renderCurrentStatus();
-      snackbar({ message: `已导入并解析 ${file.name}`, placement: 'top' });
+      snackbar({ message: t('lyricsDialog.importedFileToast', { filename: file.name }), placement: 'top' });
     } catch (err) {
-      snackbar({ message: err.message || '歌词文件解析失败', placement: 'top' });
+      snackbar({ message: err.message || t('lyricsDialog.parseFileFailed'), placement: 'top' });
     } finally {
       importBtn.loading = false;
       importBtn.disabled = false;
@@ -468,7 +523,7 @@ export function initAdminLyricsDialog(dialogEl) {
     if (!currentSong) return;
     const rawText = rawTextEl.value || '';
     if (!rawText.trim()) {
-      snackbar({ message: '请先粘贴歌词文本或上传文件', placement: 'top' });
+      snackbar({ message: t('lyricsDialog.pasteOrUploadPrompt'), placement: 'top' });
       return;
     }
     importBtn.loading = true;
@@ -479,10 +534,11 @@ export function initAdminLyricsDialog(dialogEl) {
         format_hint: formatHintEl.value || 'auto',
         offset_ms: currentDoc?.offset_ms || 0,
       });
+      statusPhase = 'idle';
       renderCurrentStatus();
-      snackbar({ message: '歌词已解析保存并实时同步到播放器', placement: 'top' });
+      snackbar({ message: t('lyricsDialog.importedTextToast'), placement: 'top' });
     } catch (err) {
-      snackbar({ message: err.message || '歌词文本解析失败', placement: 'top' });
+      snackbar({ message: err.message || t('lyricsDialog.parseTextFailed'), placement: 'top' });
     } finally {
       importBtn.loading = false;
       importBtn.disabled = false;
@@ -500,20 +556,40 @@ export function initAdminLyricsDialog(dialogEl) {
     rawTextEl.value = '';
     formatHintEl.value = 'auto';
 
-    songNameEl.textContent = [song.title, song.artist].filter(Boolean).join(' · ') || '歌曲歌词管理';
+    songNameEl.textContent = [song.title, song.artist].filter(Boolean).join(' · ') || t('lyricsDialog.defaultSongTitle');
     queryInputEl.value = [song.artist, song.title].filter(Boolean).join(' ');
-    statusEl.textContent = '读取本地歌词状态...';
+    statusPhase = 'reading';
+    candidatePhase = 'idle';
+    candidateError = '';
     offsetRowEl.classList.add('hidden');
-    candidatesEl.innerHTML = `<div class="lyrics-empty-hint">输入歌名点击「搜索」查看多平台逐字歌词候选</div>`;
+    renderCurrentStatus();
+    renderCandidates();
     dialogEl.open = true;
 
     try {
       currentDoc = await fetchSongLyricsApi(song.id);
+      statusPhase = 'idle';
       renderCurrentStatus();
     } catch {
-      statusEl.textContent = '读取歌词状态失败';
+      statusPhase = 'error';
+      renderCurrentStatus();
     }
   }
 
-  return { open };
+  function refreshLocale() {
+    applyI18nToDom(dialogEl);
+    if (currentSong) {
+      songNameEl.textContent =
+        [currentSong.title, currentSong.artist].filter(Boolean).join(' · ') || t('lyricsDialog.defaultSongTitle');
+    }
+    const selectedFormat = formatHintEl.value || 'auto';
+    formatHintEl.value = '';
+    formatHintEl.value = selectedFormat;
+    if (dialogEl.open || currentSong) {
+      renderCurrentStatus();
+      renderCandidates();
+    }
+  }
+
+  return { open, refreshLocale };
 }

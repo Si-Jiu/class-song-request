@@ -1,3 +1,5 @@
+import { t } from './i18n/index.js';
+
 async function fetchJson(url) {
   const response = await fetch(url, { credentials: 'same-origin' });
 
@@ -8,7 +10,7 @@ async function fetchJson(url) {
   }
 
   if (!response.ok) {
-    const errMsg = data?.detail || `请求失败（HTTP ${response.status}）`;
+    const errMsg = data?.detail || t('common.requestFailed', { status: response.status });
     const err = new Error(errMsg);
     err.status = response.status;
     err.data = data;

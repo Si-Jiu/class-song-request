@@ -13,6 +13,15 @@ import {
   loadInitialData,
   rejectSongApi,
 } from './api.js';
+import {
+  applyI18nToDom,
+  getLocale,
+  initI18n,
+  localizeClassName,
+  onLocaleChange,
+  setLocale,
+  t,
+} from './i18n/index.js';
 import { state, subscribe } from './state.js';
 import { applySeedColor, applyThemeMode, initTheme } from './theme.js';
 import { FALLBACK_COVER, formatDuration, statusMeta } from './utils.js';
@@ -36,6 +45,7 @@ const barPendingBadge = document.getElementById('bar-pending-badge');
 const colorSchemeMenu = document.getElementById('color-scheme-menu');
 const themeModeMenu = document.getElementById('theme-mode-menu');
 const themeToggleBtn = document.getElementById('theme-toggle-btn');
+const langMenu = document.getElementById('lang-menu');
 
 // Mini Player elements
 const miniPlayer = document.getElementById('mini-player');
@@ -71,7 +81,17 @@ const adminLyricsController = initAdminLyricsDialog(adminLyricsDialogEl);
 let rejectingSongId = null;
 let seekingDrag = false;
 
-// Theme Setup
+// Locale & Theme Setup
+const initialLocale = initI18n();
+applyI18nToDom(document);
+if (langMenu) {
+  langMenu.value = initialLocale;
+  langMenu.addEventListener('change', () => {
+    if (!langMenu.value) return;
+    setLocale(langMenu.value);
+  });
+}
+
 const { activeColor, activeMode } = initTheme();
 colorSchemeMenu.value = activeColor;
 themeModeMenu.value = activeMode;
@@ -109,7 +129,7 @@ function openPlaySong(song) {
   if ((song.format || '').toLowerCase() === 'mp4') {
     audioEl.pause();
     miniPlayer.classList.add('hidden');
-    videoDialog.headline = song.title || '视频试听';
+    videoDialog.headline = song.title || t('videoDialog.headline');
     videoEl.src = src;
     videoDlBtn.href = dlHref;
     videoDialog.open = true;
@@ -122,8 +142,13 @@ function openPlaySong(song) {
   playerCover.onerror = () => {
     if (playerCover.src !== FALLBACK_COVER) playerCover.src = FALLBACK_COVER;
   };
-  playerTitle.textContent = song.title || '未知曲目';
-  playerSubtitle.textContent = [song.artist, `${song.requester} 点播`].filter(Boolean).join(' · ');
+  playerTitle.textContent = song.title || t('common.unknownTrack');
+  playerSubtitle.textContent = [
+    song.artist,
+    t('common.requestedBy', { requester: song.requester }),
+  ]
+    .filter(Boolean)
+    .join(' · ');
   playerDlBtn.href = dlHref;
   miniPlayer.classList.remove('hidden');
 
@@ -131,7 +156,7 @@ function openPlaySong(song) {
     audioEl.src = src;
   }
   audioEl.play().catch(() => {
-    snackbar({ message: '浏览器拦截了自动播放，请点击播放按钮', placement: 'top' });
+    snackbar({ message: t('miniPlayer.autoplayBlocked'), placement: 'top' });
   });
 }
 
@@ -198,7 +223,10 @@ videoDialog.addEventListener('closed', () => {
 // Reject Dialog Handlers
 function openRejectDialog(song) {
   rejectingSongId = song.id;
-  rejectSongLabel.textContent = `曲目：《${song.title}》（${song.requester} 点播）`;
+  rejectSongLabel.textContent = t('rejectDialog.songLabel', {
+    title: song.title,
+    requester: song.requester,
+  });
   rejectReasonInput.value = '';
   rejectDialog.open = true;
 }
@@ -221,9 +249,9 @@ rejectConfirmBtn.addEventListener('click', async () => {
   try {
     await rejectSongApi(rejectingSongId, reason);
     rejectDialog.open = false;
-    snackbar({ message: '已拒绝该点歌请求', placement: 'top' });
+    snackbar({ message: t('rejectDialog.rejectedToast'), placement: 'top' });
   } catch (err) {
-    snackbar({ message: err.message || '操作失败', placement: 'top' });
+    snackbar({ message: err.message || t('common.operationFailed'), placement: 'top' });
   } finally {
     rejectConfirmBtn.loading = false;
     rejectConfirmBtn.disabled = false;
@@ -232,8 +260,8 @@ rejectConfirmBtn.addEventListener('click', async () => {
 
 // Error Dialog Handlers
 function openErrorDialog(song) {
-  errorDialog.headline = `下载异常：${song.title}`;
-  errorDialogContent.textContent = song.error_message || '未知错误';
+  errorDialog.headline = t('errorDialog.songHeadline', { title: song.title });
+  errorDialogContent.textContent = song.error_message || t('common.unknownError');
   errorDialog.open = true;
 }
 
@@ -304,11 +332,11 @@ topAdminBtn.addEventListener('click', () => navigateTo('admin'));
 
 // Header & Badge Sync
 function syncChrome() {
-  const className = state.settings.class_name || '班级点歌台';
+  const className = localizeClassName(state.settings.class_name);
   appTitle.textContent = className;
   document.title = className;
 
-  topAdminBtn.textContent = state.isAdmin ? '后台已登录' : '管理后台';
+  topAdminBtn.textContent = state.isAdmin ? t('app.adminLoggedIn') : t('app.adminPanel');
   topAdminBtn.variant = state.isAdmin ? 'filled' : 'tonal';
 
   const pendingCount = Number(state.counts.pending || 0);
@@ -325,12 +353,12 @@ function syncChrome() {
   liveDot.classList.remove('connected', 'reconnecting');
   if (state.sseStatus === 'connected') {
     liveDot.classList.add('connected');
-    liveLabel.textContent = '实时同步';
+    liveLabel.textContent = t('sse.connected');
   } else if (state.sseStatus === 'reconnecting') {
     liveDot.classList.add('reconnecting');
-    liveLabel.textContent = '重连中...';
+    liveLabel.textContent = t('sse.reconnecting');
   } else {
-    liveLabel.textContent = '连接中...';
+    liveLabel.textContent = t('sse.connecting');
   }
 }
 
@@ -343,7 +371,7 @@ function patchProgressInPlace(payload) {
     el.value = Number(payload.progress || 0);
   });
   document.querySelectorAll(`[data-song-progress-text="${payload.id}"]`).forEach((el) => {
-    el.textContent = payload.progress_text || '正在下载...';
+    el.textContent = payload.progress_text || t('queue.downloadingFallback');
   });
   document.querySelectorAll(`[data-song-status-pill="${payload.id}"]`).forEach((pill) => {
     pill.className = `status-pill ${meta.cssClass}`;
@@ -407,6 +435,25 @@ subscribe((eventReason) => {
   }
 });
 
+onLocaleChange(() => {
+  applyI18nToDom(document);
+  if (langMenu) {
+    langMenu.value = getLocale();
+  }
+  syncChrome();
+  if (state.playerSong) {
+    playerTitle.textContent = state.playerSong.title || t('common.unknownTrack');
+    playerSubtitle.textContent = [
+      state.playerSong.artist,
+      t('common.requestedBy', { requester: state.playerSong.requester }),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+  adminLyricsController.refreshLocale();
+  renderActiveView();
+});
+
 // Boot App
 const initialHash = (window.location.hash || '').replace('#', '').trim();
 if (['request', 'queue', 'library', 'admin'].includes(initialHash)) {
@@ -420,7 +467,7 @@ renderActiveView();
 
 loadInitialData()
   .catch((err) => {
-    snackbar({ message: `初始化数据失败：${err.message}`, placement: 'top' });
+    snackbar({ message: t('app.initFailed', { message: err.message }), placement: 'top' });
   })
   .finally(() => {
     connectEventStream();

@@ -1,5 +1,6 @@
 import { snackbar } from 'mdui/functions/snackbar.js';
 import { probeUrlApi, submitSongApi } from '../api.js';
+import { localizeAnnouncement, localizeClassName, t } from '../i18n/index.js';
 import { state } from '../state.js';
 import {
   bindCoverFallbacks,
@@ -15,29 +16,32 @@ const REQUESTER_KEY = 'class_jukebox_requester';
 export function mountRequestView(container, { onNavigate }) {
   const savedRequester = localStorage.getItem(REQUESTER_KEY) || '';
   const paused = !state.settings.allow_submissions;
+  const className = localizeClassName(state.settings.class_name);
+  const announcement = localizeAnnouncement(state.settings.announcement);
+  const defaultFmt = (state.settings.default_format || 'mp3').toUpperCase();
 
   container.innerHTML = `
     <header class="page-header">
-      <h1 class="page-title" id="request-page-title">${escapeHtml(state.settings.class_name || '班级点歌台')}</h1>
-      <p class="page-subtitle" id="request-page-announcement">${escapeHtml(state.settings.announcement || '')}</p>
+      <h1 class="page-title" id="request-page-title">${escapeHtml(className)}</h1>
+      <p class="page-subtitle" id="request-page-announcement">${escapeHtml(announcement)}</p>
     </header>
 
     ${paused ? `
       <div class="paused-banner" id="submissions-paused-banner">
         <mdui-icon name="pause_circle_outline"></mdui-icon>
-        <span>管理员当前已暂停接收新的点歌申请，你可以先浏览点歌单或收听已下载曲库。</span>
+        <span>${escapeHtml(t('request.pausedBanner'))}</span>
       </div>
     ` : ''}
 
-    <section class="request-card" aria-label="提交点歌表单">
+    <section class="request-card" aria-label="${escapeHtml(t('request.formAria'))}">
       <form id="song-request-form" class="form-stack" novalidate>
         <div class="url-input-row">
           <mdui-text-field
             id="req-url"
             variant="outlined"
             type="url"
-            label="歌曲或视频链接（必填）"
-            placeholder="粘贴 Bilibili、YouTube、SoundCloud 或直链音频/视频地址"
+            label="${escapeHtml(t('request.urlLabel'))}"
+            placeholder="${escapeHtml(t('request.urlPlaceholder'))}"
             icon="link"
             clearable
             ${paused ? 'disabled' : ''}
@@ -50,7 +54,7 @@ export function mountRequestView(container, { onNavigate }) {
             icon="travel_explore"
             ${paused ? 'disabled' : ''}
           >
-            解析信息
+            ${escapeHtml(t('request.probeBtn'))}
           </mdui-button>
         </div>
 
@@ -60,8 +64,8 @@ export function mountRequestView(container, { onNavigate }) {
           <mdui-text-field
             id="req-title"
             variant="outlined"
-            label="曲目名称（可自动解析或手动填写）"
-            placeholder="例如：晴天 - 周杰伦"
+            label="${escapeHtml(t('request.titleLabel'))}"
+            placeholder="${escapeHtml(t('request.titlePlaceholder'))}"
             icon="audiotrack"
             maxlength="200"
             ${paused ? 'disabled' : ''}
@@ -70,8 +74,8 @@ export function mountRequestView(container, { onNavigate }) {
           <mdui-text-field
             id="req-requester"
             variant="outlined"
-            label="点歌人姓名 / 昵称（必填）"
-            placeholder="例如：三班小李"
+            label="${escapeHtml(t('request.requesterLabel'))}"
+            placeholder="${escapeHtml(t('request.requesterPlaceholder'))}"
             icon="person"
             value="${escapeHtml(savedRequester)}"
             maxlength="32"
@@ -82,8 +86,8 @@ export function mountRequestView(container, { onNavigate }) {
         <mdui-text-field
           id="req-message"
           variant="outlined"
-          label="点歌留言 / 祝福语（选填）"
-          placeholder="例如：祝全班同学期末顺利！"
+          label="${escapeHtml(t('request.messageLabel'))}"
+          placeholder="${escapeHtml(t('request.messagePlaceholder'))}"
           icon="chat_bubble_outline"
           maxlength="120"
           counter
@@ -92,7 +96,7 @@ export function mountRequestView(container, { onNavigate }) {
 
         <div class="submit-row">
           <span class="supported-hint">
-            支持 yt-dlp 兼容站点 · 默认转码为 ${escapeHtml((state.settings.default_format || 'mp3').toUpperCase())} · 审核通过后自动下载
+            ${escapeHtml(t('request.supportedHint', { format: defaultFmt }))}
           </span>
           <mdui-button
             id="req-submit-btn"
@@ -101,15 +105,15 @@ export function mountRequestView(container, { onNavigate }) {
             icon="send"
             ${paused ? 'disabled' : ''}
           >
-            提交点歌申请
+            ${escapeHtml(t('request.submitBtn'))}
           </mdui-button>
         </div>
       </form>
     </section>
 
     <div class="section-header-row">
-      <h2 class="section-title">最新动态</h2>
-      <mdui-button variant="text" end-icon="arrow_forward" id="goto-queue-btn">查看全部点歌单</mdui-button>
+      <h2 class="section-title">${escapeHtml(t('request.recentTitle'))}</h2>
+      <mdui-button variant="text" end-icon="arrow_forward" id="goto-queue-btn">${escapeHtml(t('request.viewAllQueue'))}</mdui-button>
     </div>
     <div id="recent-activity-list" class="song-list"></div>
   `;
@@ -143,23 +147,23 @@ export function mountRequestView(container, { onNavigate }) {
         <img
           class="probe-preview-thumb"
           src="${escapeHtml(probedMeta.thumbnail || FALLBACK_COVER)}"
-          alt="曲目封面"
+          alt="${escapeHtml(t('player.coverAlt'))}"
           referrerpolicy="no-referrer"
           data-cover-img
         />
         <div class="probe-preview-info">
-          <div class="probe-preview-title">${escapeHtml(probedMeta.title || '已识别链接')}</div>
+          <div class="probe-preview-title">${escapeHtml(probedMeta.title || t('request.probeDetected'))}</div>
           <div class="probe-preview-meta">
-            <span class="platform-tag">${escapeHtml(probedMeta.platform || '媒体链接')}</span>
+            <span class="platform-tag">${escapeHtml(probedMeta.platform || t('request.probeMediaFallback'))}</span>
             ${probedMeta.artist ? `<span>${escapeHtml(probedMeta.artist)}</span>` : ''}
-            ${dur ? `<span>时长 ${escapeHtml(dur)}</span>` : ''}
+            ${dur ? `<span>${escapeHtml(t('request.probeDuration', { duration: dur }))}</span>` : ''}
           </div>
         </div>
       </div>
       ${overLimit ? `
         <div class="duration-warning" style="margin-top:8px;">
           <mdui-icon name="info_outline"></mdui-icon>
-          <span>提示：该曲目时长超过班级建议上限（${escapeHtml(formatDuration(maxDur))}），管理员审核时可能会酌情评估。</span>
+          <span>${escapeHtml(t('request.probeOverLimit', { maxDuration: formatDuration(maxDur) }))}</span>
         </div>
       ` : ''}
     `;
@@ -169,7 +173,7 @@ export function mountRequestView(container, { onNavigate }) {
   async function handleProbe() {
     const rawUrl = (urlInput.value || '').trim();
     if (!rawUrl) {
-      snackbar({ message: '请先输入歌曲或视频链接', placement: 'top' });
+      snackbar({ message: t('request.enterUrlFirst'), placement: 'top' });
       urlInput.focus();
       return;
     }
@@ -182,9 +186,9 @@ export function mountRequestView(container, { onNavigate }) {
         titleInput.value = meta.title;
       }
       renderProbePreview();
-      snackbar({ message: '链接信息解析成功', placement: 'top' });
+      snackbar({ message: t('request.probeSuccess'), placement: 'top' });
     } catch (err) {
-      snackbar({ message: err.message || '链接解析失败，你仍可直接填写歌名并提交', placement: 'top' });
+      snackbar({ message: err.message || t('request.probeFailed'), placement: 'top' });
     } finally {
       probeBtn.loading = false;
       probeBtn.disabled = !state.settings.allow_submissions;
@@ -203,7 +207,7 @@ export function mountRequestView(container, { onNavigate }) {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!state.settings.allow_submissions) {
-      snackbar({ message: '管理员已暂停接收新的点歌申请', placement: 'top' });
+      snackbar({ message: t('request.submissionsPausedToast'), placement: 'top' });
       return;
     }
 
@@ -213,12 +217,12 @@ export function mountRequestView(container, { onNavigate }) {
     const message = (messageInput.value || '').trim();
 
     if (!url) {
-      snackbar({ message: '请输入歌曲或视频链接', placement: 'top' });
+      snackbar({ message: t('request.urlRequired'), placement: 'top' });
       urlInput.focus();
       return;
     }
     if (!requester) {
-      snackbar({ message: '请填写你的姓名或昵称', placement: 'top' });
+      snackbar({ message: t('request.requesterRequired'), placement: 'top' });
       requesterInput.focus();
       return;
     }
@@ -244,13 +248,13 @@ export function mountRequestView(container, { onNavigate }) {
       renderProbePreview();
 
       snackbar({
-        message: `已提交《${song.title}》，等待管理员审核`,
-        action: '查看点歌单',
+        message: t('request.submittedToast', { title: song.title }),
+        action: t('request.viewQueueAction'),
         placement: 'top',
         onActionClick: () => onNavigate('queue'),
       });
     } catch (err) {
-      snackbar({ message: err.message || '提交失败，请检查链接', placement: 'top' });
+      snackbar({ message: err.message || t('request.submitFailed'), placement: 'top' });
     } finally {
       submitBtn.loading = false;
       submitBtn.disabled = !state.settings.allow_submissions;
@@ -267,15 +271,15 @@ export function renderRequestRecentList(container) {
 
   const titleEl = container.querySelector('#request-page-title');
   const annEl = container.querySelector('#request-page-announcement');
-  if (titleEl) titleEl.textContent = state.settings.class_name || '班级点歌台';
-  if (annEl) annEl.textContent = state.settings.announcement || '';
+  if (titleEl) titleEl.textContent = localizeClassName(state.settings.class_name);
+  if (annEl) annEl.textContent = localizeAnnouncement(state.settings.announcement);
 
   const recent = state.songs.slice(0, 5);
   if (recent.length === 0) {
     listEl.innerHTML = `
       <div class="empty-state">
         <mdui-icon name="music_note--outlined"></mdui-icon>
-        <p>还没有同学点歌，快来提交第一首吧！</p>
+        <p>${escapeHtml(t('request.emptyRecent'))}</p>
       </div>
     `;
     return;
@@ -285,13 +289,14 @@ export function renderRequestRecentList(container) {
     .map((song) => {
       const meta = statusMeta(song);
       const thumb = escapeHtml(song.thumbnail || FALLBACK_COVER);
+      const byline = t('common.requestedBy', { requester: song.requester });
       return `
         <div class="compact-song-row">
-          <img class="compact-thumb" src="${thumb}" alt="封面" referrerpolicy="no-referrer" data-cover-img />
+          <img class="compact-thumb" src="${thumb}" alt="${escapeHtml(t('common.coverAlt'))}" referrerpolicy="no-referrer" data-cover-img />
           <div class="compact-info">
             <div class="compact-title">${escapeHtml(song.title)}</div>
             <div class="compact-sub">
-              ${escapeHtml(song.requester)} 点播 · ${escapeHtml(song.platform || '媒体')} · ${escapeHtml(formatRelativeTime(song.created_at))}
+              ${escapeHtml(byline)} · ${escapeHtml(song.platform || t('common.media'))} · ${escapeHtml(formatRelativeTime(song.created_at))}
             </div>
           </div>
           <span class="status-pill ${meta.cssClass}" data-song-status-pill="${song.id}">

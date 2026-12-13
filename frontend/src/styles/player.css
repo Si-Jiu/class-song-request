@@ -1,6 +1,14 @@
 :root {
-  font-family: 'Roboto', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  font-family: 'Roboto', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
   color-scheme: light dark;
+}
+
+html[lang='zh-CN'] {
+  font-family: 'Roboto', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+}
+
+html[lang='en'] {
+  font-family: 'Roboto', system-ui, -apple-system, sans-serif;
 }
 
 html,

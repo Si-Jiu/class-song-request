@@ -1,3 +1,4 @@
+import { t } from './i18n/index.js';
 import { notify, patchSongProgress, removeSongById, state, upsertSong } from './state.js';
 
 async function request(url, options = {}) {
@@ -18,7 +19,7 @@ async function request(url, options = {}) {
   }
 
   if (!response.ok) {
-    const errMsg = data?.detail || `请求失败（HTTP ${response.status}）`;
+    const errMsg = data?.detail || t('common.requestFailed', { status: response.status });
     const err = new Error(errMsg);
     err.status = response.status;
     err.data = data;
