@@ -1,4 +1,8 @@
 node_modules
 dist
 tests
+coverage
+.git
+.env*
+*.log
 .DS_Store
