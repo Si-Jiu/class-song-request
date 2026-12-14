@@ -11,6 +11,8 @@ import {
   computeSyllableLift,
   computeSyllableProgress,
   formatOffsetLabel,
+  isSameLyricsContent,
+  resolveRecenterAction,
 } from '../src/lyrics/lyricsSync.js';
 
 const sampleSyllableDoc = {
@@ -223,5 +225,139 @@ describe('formatOffsetLabel', () => {
     assert.equal(formatOffsetLabel(-350, 'zh-CN'), '-0.4s（延后）');
     assert.equal(formatOffsetLabel(200, 'en'), '+0.2s (Early)');
     assert.equal(formatOffsetLabel(-350, 'en'), '-0.4s (Late)');
+  });
+});
+
+describe('resolveRecenterAction', () => {
+  it('scrolls to top during intro waiting before the first lyric line', () => {
+    assert.deepEqual(
+      resolveRecenterAction({
+        isSynced: true,
+        lineCount: 10,
+        primaryIndex: -1,
+        hasActiveLine: false,
+        interludePhase: 'visible',
+        interludeAttached: true,
+        interludeAtTop: true,
+      }),
+      { type: 'top' },
+    );
+    assert.deepEqual(
+      resolveRecenterAction({
+        isSynced: true,
+        lineCount: 10,
+        primaryIndex: -1,
+        hasActiveLine: false,
+        interludePhase: 'exiting',
+        interludeAttached: true,
+        interludeAtTop: true,
+      }),
+      { type: 'top' },
+    );
+    // Short intro (< INTERLUDE_GAP_MS) before first line also returns to top
+    assert.deepEqual(
+      resolveRecenterAction({
+        isSynced: true,
+        lineCount: 10,
+        primaryIndex: -1,
+        hasActiveLine: false,
+        interludePhase: 'hidden',
+        interludeAttached: false,
+        interludeAtTop: false,
+      }),
+      { type: 'top' },
+    );
+  });
+
+  it('focuses the interlude indicator during mid-song waiting gaps', () => {
+    assert.deepEqual(
+      resolveRecenterAction({
+        isSynced: true,
+        lineCount: 10,
+        primaryIndex: 1,
+        hasActiveLine: false,
+        interludePhase: 'visible',
+        interludeAttached: true,
+        interludeAtTop: false,
+      }),
+      { type: 'interlude' },
+    );
+    assert.deepEqual(
+      resolveRecenterAction({
+        isSynced: true,
+        lineCount: 10,
+        primaryIndex: 1,
+        hasActiveLine: false,
+        interludePhase: 'exiting',
+        interludeAttached: true,
+        interludeAtTop: false,
+      }),
+      { type: 'interlude' },
+    );
+  });
+
+  it('prefers the active singing line over an exiting interlude and handles short gaps or unsynced docs', () => {
+    assert.deepEqual(
+      resolveRecenterAction({
+        isSynced: true,
+        lineCount: 10,
+        primaryIndex: 2,
+        hasActiveLine: true,
+        interludePhase: 'exiting',
+        interludeAttached: true,
+        interludeAtTop: false,
+      }),
+      { type: 'line', lineIndex: 2 },
+    );
+    assert.deepEqual(
+      resolveRecenterAction({
+        isSynced: true,
+        lineCount: 10,
+        primaryIndex: 2,
+        hasActiveLine: false,
+        interludePhase: 'hidden',
+        interludeAttached: false,
+        interludeAtTop: false,
+      }),
+      { type: 'line', lineIndex: 2 },
+    );
+    assert.deepEqual(
+      resolveRecenterAction({
+        isSynced: false,
+        lineCount: 10,
+        primaryIndex: -1,
+      }),
+      { type: 'none' },
+    );
+    assert.deepEqual(
+      resolveRecenterAction({
+        isSynced: true,
+        lineCount: 0,
+        primaryIndex: -1,
+      }),
+      { type: 'none' },
+    );
+  });
+});
+
+describe('isSameLyricsContent', () => {
+  it('returns true when only offset_ms or updated_at differs on the same document', () => {
+    const docA = { ...sampleSyllableDoc, offset_ms: 0, updated_at: '2026-12-14T10:00:00Z' };
+    const docB = { ...sampleSyllableDoc, offset_ms: 500, updated_at: '2026-12-14T10:01:00Z' };
+    assert.equal(isSameLyricsContent(docA, docB), true);
+  });
+
+  it('returns false when metadata, line contents, or none/null states differ', () => {
+    assert.equal(isSameLyricsContent(null, sampleSyllableDoc), false);
+    assert.equal(isSameLyricsContent(sampleSyllableDoc, null), false);
+    assert.equal(isSameLyricsContent({ ...sampleSyllableDoc, status: 'none' }, sampleSyllableDoc), false);
+    assert.equal(isSameLyricsContent(sampleSyllableDoc, { ...sampleSyllableDoc, song_id: 2 }), false);
+    assert.equal(isSameLyricsContent(sampleSyllableDoc, { ...sampleSyllableDoc, source: 'qq' }), false);
+    assert.equal(isSameLyricsContent(sampleSyllableDoc, { ...sampleSyllableDoc, format: 'qrc' }), false);
+    assert.equal(isSameLyricsContent(sampleSyllableDoc, { ...sampleSyllableDoc, is_syllable: false }), false);
+    const modifiedLines = sampleSyllableDoc.lines.map((line, i) =>
+      i === 0 ? { ...line, text: '修改后的歌词' } : line,
+    );
+    assert.equal(isSameLyricsContent(sampleSyllableDoc, { ...sampleSyllableDoc, lines: modifiedLines }), false);
   });
 });

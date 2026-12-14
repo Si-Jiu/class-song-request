@@ -567,7 +567,7 @@ lyricsToggleBtnEl.addEventListener('click', toggleLyricsMode);
 
 let lyricsLoadingTimer = null;
 
-async function loadLyricsForSong(song) {
+async function loadLyricsForSong(song, { preservePlayback = false } = {}) {
   const seq = ++playerState.lyricsRequestSeq;
   if (lyricsLoadingTimer !== null) {
     clearTimeout(lyricsLoadingTimer);
@@ -580,13 +580,15 @@ async function loadLyricsForSong(song) {
     return;
   }
 
-  lyricsStage.setPlaying(false);
-  lyricsLoadingTimer = setTimeout(() => {
-    lyricsLoadingTimer = null;
-    if (seq === playerState.lyricsRequestSeq && playerState.currentSong?.id === song.id) {
-      lyricsStage.setLoading(true);
-    }
-  }, 150);
+  if (!preservePlayback) {
+    lyricsStage.setPlaying(false);
+    lyricsLoadingTimer = setTimeout(() => {
+      lyricsLoadingTimer = null;
+      if (seq === playerState.lyricsRequestSeq && playerState.currentSong?.id === song.id) {
+        lyricsStage.setLoading(true);
+      }
+    }, 150);
+  }
 
   try {
     const doc = await fetchSongLyrics(song.id);
@@ -599,6 +601,11 @@ async function loadLyricsForSong(song) {
     }
     playerState.currentLyrics = doc;
     lyricsStage.setLyrics(doc);
+    const activeMedia = getActiveMedia();
+    const isActivelyPlaying = Boolean(
+      playerState.isPlaying || (activeMedia && !activeMedia.paused && !activeMedia.ended),
+    );
+    lyricsStage.setPlaying(isActivelyPlaying);
   } catch {
     if (seq !== playerState.lyricsRequestSeq || playerState.currentSong?.id !== song.id) {
       return;
@@ -607,8 +614,10 @@ async function loadLyricsForSong(song) {
       clearTimeout(lyricsLoadingTimer);
       lyricsLoadingTimer = null;
     }
-    playerState.currentLyrics = null;
-    lyricsStage.setLyrics(null);
+    if (!preservePlayback) {
+      playerState.currentLyrics = null;
+      lyricsStage.setLyrics(null);
+    }
   }
 }
 
@@ -1695,7 +1704,7 @@ fetchPlayerInitialData()
       onSettingsUpdated: handleSettingsUpdated,
       onLyricsUpdated: (payload) => {
         if (playerState.currentSong && Number(payload?.song_id) === playerState.currentSong.id) {
-          loadLyricsForSong(playerState.currentSong);
+          loadLyricsForSong(playerState.currentSong, { preservePlayback: true });
         }
       },
       onReconnect: () => {

@@ -6,6 +6,8 @@ import {
   computeSyllableLift,
   computeSyllableProgress,
   formatOffsetLabel,
+  isSameLyricsContent,
+  resolveRecenterAction,
 } from './lyricsSync.js';
 
 const PREF_KEYS = {
@@ -169,8 +171,8 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
       clearTimeout(stageState.browsingTimer);
       stageState.browsingTimer = null;
     }
-    if (scrollBack && stageState.lastPrimaryIndex >= 0) {
-      scrollLineToCenter(stageState.lastPrimaryIndex, 'smooth');
+    if (scrollBack) {
+      recenterActiveView('smooth');
     }
   }
 
@@ -220,14 +222,21 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
     if (!stageState.doc?.is_synced || performance.now() < stageState.userBrowsingUntil) {
       return;
     }
-    if (stageState.lastPrimaryIndex >= 0) {
-      scrollLineToCenter(stageState.lastPrimaryIndex, behavior);
-    } else if (stageState.interludePhase === 'visible' && interludeEl.parentNode === listEl) {
-      if (interludeEl.previousSibling === null) {
-        viewportEl.scrollTo({ top: 0, behavior });
-      } else {
-        scrollElementToCenter(interludeEl, behavior, { minHeight: 36 });
-      }
+    const action = resolveRecenterAction({
+      isSynced: Boolean(stageState.doc?.is_synced),
+      lineCount: stageState.lineRefs.length,
+      primaryIndex: stageState.lastPrimaryIndex,
+      hasActiveLine: stageState.prevActiveSet.size > 0,
+      interludePhase: stageState.interludePhase,
+      interludeAttached: interludeEl.parentNode === listEl,
+      interludeAtTop: interludeEl.previousSibling === null,
+    });
+    if (action.type === 'line') {
+      scrollLineToCenter(action.lineIndex, behavior);
+    } else if (action.type === 'interlude') {
+      scrollElementToCenter(interludeEl, behavior, { minHeight: 36 });
+    } else if (action.type === 'top') {
+      viewportEl.scrollTo({ top: 0, behavior });
     }
   }
 
@@ -347,7 +356,7 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
         rowEl.addEventListener('click', () => {
           if (typeof line.start_ms === 'number' && onSeek) {
             clearBrowsingLock(false);
-            onSeek(Math.max(0, (line.start_ms - Number(doc.offset_ms || 0)) / 1000));
+            onSeek(Math.max(0, (line.start_ms - Number(stageState.doc?.offset_ms || 0)) / 1000));
           }
         });
         rowEl.addEventListener('keydown', (e) => {
@@ -632,7 +641,21 @@ export function createLyricsStage(containerEl, { onSeek } = {}) {
   }
 
   function setLyrics(doc) {
-    stageState.doc = doc || null;
+    const nextDoc = doc || null;
+    if (
+      stageState.lineRefs.length > 0 &&
+      !stageState.loading &&
+      isSameLyricsContent(stageState.doc, nextDoc)
+    ) {
+      stageState.doc = nextDoc;
+      syncToolbarChips(nextDoc);
+      const media = stageState.mediaProvider?.();
+      syncNow(media?.currentTime || 0);
+      ensureLoop();
+      return;
+    }
+
+    stageState.doc = nextDoc;
     stageState.loading = false;
     clearBrowsingLock(false);
     renderLinesDom();

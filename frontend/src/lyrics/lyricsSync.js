@@ -219,6 +219,40 @@ export function computeLyricsScrollTarget({
 }
 
 /**
+ * Resolve where the viewport should scroll when recentering to the active playback position,
+ * including intro/interlude waiting states before or between lyric lines.
+ */
+export function resolveRecenterAction({
+  isSynced = false,
+  lineCount = 0,
+  primaryIndex = -1,
+  hasActiveLine = false,
+  interludePhase = 'hidden',
+  interludeAttached = false,
+  interludeAtTop = false,
+} = {}) {
+  if (!isSynced || !Number.isFinite(lineCount) || lineCount <= 0) {
+    return { type: 'none' };
+  }
+
+  const safePrimary = Number.isFinite(primaryIndex) ? Math.trunc(primaryIndex) : -1;
+
+  if (hasActiveLine && safePrimary >= 0 && safePrimary < lineCount) {
+    return { type: 'line', lineIndex: safePrimary };
+  }
+
+  if ((interludePhase === 'visible' || interludePhase === 'exiting') && interludeAttached) {
+    return interludeAtTop || safePrimary < 0 ? { type: 'top' } : { type: 'interlude' };
+  }
+
+  if (safePrimary >= 0 && safePrimary < lineCount) {
+    return { type: 'line', lineIndex: safePrimary };
+  }
+
+  return { type: 'top' };
+}
+
+/**
  * Format millisecond offset into human-readable label (e.g. "+0.2s（提前）").
  */
 export function formatOffsetLabel(offsetMs, locale = null) {
@@ -234,4 +268,29 @@ export function formatOffsetLabel(offsetMs, locale = null) {
   return num > 0
     ? t('lyrics.offsetEarly', { seconds }, locale)
     : t('lyrics.offsetLate', { seconds }, locale);
+}
+
+/**
+ * Check whether two lyrics documents represent identical lyric lines/metadata
+ * (differing only in offset_ms or timestamps such as updated_at) so UI state can update in place.
+ */
+export function isSameLyricsContent(prevDoc, nextDoc) {
+  if (!prevDoc || !nextDoc) return false;
+  if (prevDoc.status === 'none' || nextDoc.status === 'none') return false;
+  const prevLines = Array.isArray(prevDoc.lines) ? prevDoc.lines : [];
+  const nextLines = Array.isArray(nextDoc.lines) ? nextDoc.lines : [];
+  if (prevLines.length === 0 || prevLines.length !== nextLines.length) return false;
+  if (
+    prevDoc.song_id !== nextDoc.song_id ||
+    prevDoc.status !== nextDoc.status ||
+    prevDoc.source !== nextDoc.source ||
+    prevDoc.format !== nextDoc.format ||
+    Boolean(prevDoc.is_synced) !== Boolean(nextDoc.is_synced) ||
+    Boolean(prevDoc.is_syllable) !== Boolean(nextDoc.is_syllable) ||
+    Boolean(prevDoc.has_translation) !== Boolean(nextDoc.has_translation) ||
+    Boolean(prevDoc.has_romaji) !== Boolean(nextDoc.has_romaji)
+  ) {
+    return false;
+  }
+  return JSON.stringify(prevLines) === JSON.stringify(nextLines);
 }
