@@ -270,12 +270,24 @@ def parse_yrc(yrc_text: str, tlyric_text: str = "", romalrc_text: str = "") -> P
     )
 
 
+_QRC_TAG_CONTENT_RE = re.compile(
+    r'<Lyric_1\b[^>]*?\bLyricContent="(.*?)"(?=\s*/?>|\s+[A-Za-z_][\w:-]*=")',
+    re.DOTALL,
+)
+_QRC_ANY_CONTENT_RE = re.compile(
+    r'\bLyricContent="(.*?)"(?=\s*/?>|\s+[A-Za-z_][\w:-]*=")',
+    re.DOTALL,
+)
+
+
 def _extract_qrc_content(qrc_xml_or_text: str) -> str:
     text = qrc_xml_or_text.strip()
     if "<Lyric_1" in text or "LyricContent=" in text:
-        match = _QRC_ATTR_RE.search(text)
-        if match:
-            return html.unescape(match.group(1))
+        # Match regex before ET.fromstring so literal newlines inside LyricContent are preserved.
+        for pattern in (_QRC_TAG_CONTENT_RE, _QRC_ANY_CONTENT_RE, _QRC_ATTR_RE):
+            match = pattern.search(text)
+            if match:
+                return html.unescape(match.group(1))
         try:
             root = ET.fromstring(text)
             for elem in root.iter():
@@ -293,22 +305,27 @@ def parse_qrc(qrc_xml_or_text: str, trans_lrc: str = "", roma_lrc: str = "") -> 
 
     content = _extract_qrc_content(qrc_xml_or_text)
     lines: list[LyricLine] = []
+    offset_ms = 0
 
     for raw_line in content.splitlines():
         line = raw_line.strip()
         if not line:
             continue
+        off_match = _LRC_OFFSET_RE.match(line)
+        if off_match:
+            offset_ms = int(off_match.group(1))
+            continue
         lm = _YRC_LINE_RE.match(line)
         if not lm:
             continue
-        line_start = int(lm.group(1))
+        line_start = max(0, int(lm.group(1)) + offset_ms)
         line_dur = int(lm.group(2))
         body = lm.group(3)
 
         syls: list[Syllable] = []
         for wm in _QRC_WORD_RE.finditer(body):
             word = wm.group(1)
-            w_start = int(wm.group(2))
+            w_start = max(0, int(wm.group(2)) + offset_ms)
             w_dur = int(wm.group(3))
             if word:
                 syls.append(Syllable(text=word, start_ms=w_start, end_ms=w_start + max(0, w_dur)))

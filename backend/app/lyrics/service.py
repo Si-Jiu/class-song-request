@@ -4,6 +4,7 @@ import asyncio
 import base64
 import contextlib
 import json
+import logging
 from typing import Any, Callable
 
 from .cleaner import clean_song_query
@@ -23,8 +24,9 @@ from .providers.netease import NeteaseProvider
 from .providers.qqmusic import QQMusicProvider
 
 MAX_RAW_LYRICS_BYTES = 512 * 1024
-_PROVIDER_TIMEOUT_SEC = 6.0
-_TOTAL_SEARCH_TIMEOUT_SEC = 10.0
+_PROVIDER_TIMEOUT_SEC = 8.0
+_TOTAL_SEARCH_TIMEOUT_SEC = 12.0
+logger = logging.getLogger(__name__)
 
 
 def _default_client_factory() -> Any:
@@ -166,7 +168,8 @@ class LyricsService:
                     ),
                     timeout=_PROVIDER_TIMEOUT_SEC,
                 )
-            except Exception:
+            except Exception as exc:
+                logger.debug("Lyrics search failed for provider=%s: %r", provider.name, exc)
                 return []
 
         try:
@@ -236,7 +239,13 @@ class LyricsService:
                 impl.fetch(client, candidate_id),
                 timeout=_PROVIDER_TIMEOUT_SEC,
             )
-        except Exception:
+        except Exception as exc:
+            logger.debug(
+                "Lyrics fetch failed for provider=%s candidate=%s: %r",
+                provider,
+                candidate_id,
+                exc,
+            )
             return None
         if not result:
             return None

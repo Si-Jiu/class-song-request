@@ -269,6 +269,21 @@ class DecryptersAndParsersTests(unittest.TestCase):
         self.assertEqual(len(parsed.lines[0].syllables), 3)
         self.assertEqual(parsed.lines[0].translation, "Story & Flower")
 
+    def test_parse_qrc_handles_unescaped_quotes_and_offset_tag(self) -> None:
+        malformed_qrc_xml = (
+            '<QrcInfos><LyricInfo>'
+            '<Lyric_1 LyricType="1" LyricContent="[offset:500]\n'
+            '[1000,1500]Say "(1000,500)Hi"(1500,500)"/>'
+            '</LyricInfo></QrcInfos>'
+        )
+        parsed = parse_qrc(malformed_qrc_xml)
+        self.assertTrue(parsed.is_syllable)
+        self.assertEqual(parsed.lines[0].start_ms, 1500)
+        self.assertEqual(parsed.lines[0].end_ms, 3000)
+        self.assertEqual(parsed.lines[0].text, 'Say "Hi"')
+        self.assertEqual(parsed.lines[0].syllables[0].start_ms, 1500)
+        self.assertEqual(parsed.lines[0].syllables[1].start_ms, 2000)
+
     def test_parse_krc_with_embedded_language_json(self) -> None:
         lang_trans = base64.b64encode(json.dumps({"content": [["译文一"]], "type": 1, "language": 0}).encode("utf-8")).decode("ascii")
         lang_roma = base64.b64encode(json.dumps({"content": [["ni ", "hao"]], "type": 0, "language": 0}).encode("utf-8")).decode("ascii")
@@ -623,14 +638,26 @@ class LyricTypeDetectionTests(unittest.TestCase):
         self.assertFalse(cands[1].has_syllable_hint)
 
 
+_UNSET = object()
+
+
 class _FakeTextResp:
-    def __init__(self, status_code: int, text: str = "", payload: dict | None = None) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        text: str = "",
+        payload: dict | None | object = _UNSET,
+        content: bytes | None = None,
+    ) -> None:
         self.status_code = status_code
         self.text = text
-        self._payload = payload or {}
+        self._payload = {} if payload is _UNSET else payload
+        self.content = content
 
     def json(self) -> dict:
-        return self._payload
+        if self._payload is None:
+            raise ValueError("not json")
+        return self._payload  # type: ignore[return-value]
 
 
 def _encrypt_qrc_hex(text: str) -> str:
@@ -641,79 +668,237 @@ def _encrypt_qrc_hex(text: str) -> str:
 
 
 class QQMusicProviderTests(unittest.TestCase):
-    def test_qq_search_mobile_strips_highlights_and_falls_back_to_client_search_cp(self) -> None:
-        class _MobileAndFallbackClient:
-            def __init__(self, *, fail_mobile: bool) -> None:
-                self.fail_mobile = fail_mobile
-                self.calls: list[str] = []
+    def test_qq_search_mobile_grp_desktop_fallback_and_2001_smartbox_cooldown(self) -> None:
+        class _TieredSearchClient:
+            def __init__(self, mode: str) -> None:
+                self.mode = mode
+                self.calls: list[tuple[str, str, dict | None]] = []
 
             async def post(self, url: str, **kwargs):
-                self.calls.append(f"POST:{url}")
-                if self.fail_mobile:
+                self.calls.append(("POST", url, kwargs))
+                body_obj = kwargs.get("json")
+                if body_obj is None and isinstance(kwargs.get("content"), (bytes, bytearray)):
+                    body_obj = json.loads(kwargs["content"].decode("utf-8"))
+
+                if self.mode == "mobile_ok":
                     return _FakeResp(
                         200,
-                        {"music.search.SearchCgiService.DoSearchForQQMusicMobile": {"code": 2001, "data": {}}},
-                    )
-                return _FakeResp(
-                    200,
-                    {
-                        "music.search.SearchCgiService.DoSearchForQQMusicMobile": {
+                        {
                             "code": 0,
-                            "data": {
-                                "body": {
-                                    "item_song": [
-                                        {
-                                            "mid": "0039MnYb0qxYhV",
-                                            "id": 97773,
-                                            "name": "<em>晴天</em>",
-                                            "singer": [{"name": "<em>周杰伦</em>"}],
-                                            "album": {"name": "<em>叶惠美</em>"},
-                                            "interval": 269,
-                                        }
-                                    ]
-                                }
+                            "music.search.SearchCgiService.DoSearchForQQMusicMobile": {
+                                "code": 0,
+                                "data": {
+                                    "code": 0,
+                                    "body": {
+                                        "item_song": [
+                                            {
+                                                "mid": "0039MnYb0qxYhV",
+                                                "id": 97773,
+                                                "name": "<em>晴天</em>",
+                                                "singer": [{"name": "<em>周杰伦</em>"}],
+                                                "album": {"name": "<em>叶惠美</em>"},
+                                                "interval": 269,
+                                                "grp": [
+                                                    {
+                                                        "mid": "0039MnYb0qxYhV",
+                                                        "id": 97773,
+                                                        "name": "晴天",
+                                                        "singer": [{"name": "周杰伦"}],
+                                                        "album": {"name": "叶惠美"},
+                                                        "interval": 269,
+                                                    },
+                                                    {
+                                                        "mid": "001LIVE",
+                                                        "id": 97774,
+                                                        "name": "<em>晴天</em> (Live)",
+                                                        "singer": [{"name": "<em>周杰伦</em>"}],
+                                                        "album": {"name": "演唱会"},
+                                                        "interval": 300,
+                                                    },
+                                                ],
+                                            }
+                                        ]
+                                    },
+                                },
                             },
-                        }
-                    },
-                )
+                        },
+                    )
 
-            async def get(self, url: str, **kwargs):
-                self.calls.append(f"GET:{url}")
+                if self.mode == "desktop_ok":
+                    if "u6.y.qq.com" in url:
+                        return _FakeResp(
+                            200,
+                            {
+                                "code": 0,
+                                "music.search.SearchCgiService.DoSearchForQQMusicMobile": {
+                                    "code": 2001,
+                                    "data": {"code": 0, "body": {}},
+                                },
+                            },
+                        )
+                    comm = (body_obj or {}).get("comm") or {}
+                    assert comm.get("tmeAppID") == "qqmusic"
+                    return _FakeResp(
+                        200,
+                        {
+                            "code": 0,
+                            "req_1": {
+                                "code": 0,
+                                "data": {
+                                    "code": 0,
+                                    "body": {
+                                        "song": {
+                                            "list": [
+                                                {
+                                                    "songmid": "0039MnYb0qxYhV",
+                                                    "songid": 97773,
+                                                    "songname": "晴天",
+                                                    "singer": [{"name": "周杰伦"}],
+                                                    "albumname": "叶惠美",
+                                                    "interval": 269,
+                                                }
+                                            ]
+                                        }
+                                    },
+                                },
+                            },
+                        },
+                    )
+
+                # both_2001 mode
                 return _FakeResp(
                     200,
                     {
                         "code": 0,
-                        "data": {
-                            "song": {
-                                "list": [
-                                    {
-                                        "songmid": "0039MnYb0qxYhV",
-                                        "songid": 97773,
-                                        "songname": "晴天",
-                                        "singer": [{"name": "周杰伦"}],
-                                        "albumname": "叶惠美",
-                                        "interval": 269,
-                                    }
-                                ]
-                            }
-                        },
+                        "music.search.SearchCgiService.DoSearchForQQMusicMobile": {"code": 2001, "data": {}},
+                        "req_1": {"code": 2001, "data": {}},
                     },
                 )
 
-        provider = QQMusicProvider()
-        mobile_cands = asyncio.run(provider.search(_MobileAndFallbackClient(fail_mobile=False), "晴天"))
-        self.assertEqual(len(mobile_cands), 1)
+            async def get(self, url: str, **kwargs):
+                params = kwargs.get("params") or {}
+                self.calls.append(("GET", url, params))
+                if "smartbox_new.fcg" in url:
+                    return _FakeResp(
+                        200,
+                        {
+                            "code": 0,
+                            "data": {
+                                "song": {
+                                    "itemlist": [
+                                        {
+                                            "docid": "97773",
+                                            "id": "97773",
+                                            "mid": "0039MnYb0qxYhV",
+                                            "name": "晴天",
+                                            "singer": "周杰伦",
+                                        }
+                                    ]
+                                }
+                            },
+                        },
+                    )
+                if "fcg_play_single_song.fcg" in url:
+                    return _FakeResp(
+                        200,
+                        {
+                            "code": 0,
+                            "data": [
+                                {
+                                    "mid": "0039MnYb0qxYhV",
+                                    "id": 97773,
+                                    "interval": 269,
+                                    "album": {"name": "叶惠美"},
+                                    "singer": [{"name": "周杰伦"}],
+                                }
+                            ],
+                        },
+                    )
+                return _FakeResp(404, {})
+
+        # 1) Mobile search strips highlights and extracts deduplicated grp sub-tracks
+        mobile_cands = asyncio.run(QQMusicProvider().search(_TieredSearchClient("mobile_ok"), "晴天"))
+        self.assertEqual(len(mobile_cands), 2)
         self.assertEqual(mobile_cands[0].candidate_id, "0039MnYb0qxYhV:97773")
         self.assertEqual(mobile_cands[0].title, "晴天")
         self.assertEqual(mobile_cands[0].artist, "周杰伦")
         self.assertEqual(mobile_cands[0].album, "叶惠美")
         self.assertEqual(mobile_cands[0].duration_ms, 269000)
+        self.assertEqual(mobile_cands[1].candidate_id, "001LIVE:97774")
+        self.assertEqual(mobile_cands[1].title, "晴天 (Live)")
 
-        fallback_client = _MobileAndFallbackClient(fail_mobile=True)
-        fallback_cands = asyncio.run(provider.search(fallback_client, "晴天"))
-        self.assertEqual(len(fallback_cands), 1)
-        self.assertEqual(fallback_cands[0].candidate_id, "0039MnYb0qxYhV:97773")
-        self.assertTrue(any("client_search_cp" in call for call in fallback_client.calls))
+        # 2) Mobile 2001 -> Desktop u.y.qq.com fallback with comm.tmeAppID
+        desktop_client = _TieredSearchClient("desktop_ok")
+        desktop_cands = asyncio.run(QQMusicProvider().search(desktop_client, "晴天"))
+        self.assertEqual(len(desktop_cands), 1)
+        self.assertEqual(desktop_cands[0].candidate_id, "0039MnYb0qxYhV:97773")
+        self.assertTrue(any("u.y.qq.com/cgi-bin/musicu.fcg" in url for _, url, _ in desktop_client.calls))
+
+        # 3) Both 2001 -> trips cooldown -> falls back to smartbox + fcg_play_single_song enrichment
+        sb_provider = QQMusicProvider()
+        sb_client_1 = _TieredSearchClient("both_2001")
+        sb_cands_1 = asyncio.run(sb_provider.search(sb_client_1, "晴天"))
+        self.assertEqual(len(sb_cands_1), 1)
+        self.assertEqual(sb_cands_1[0].duration_ms, 269000)
+        self.assertEqual(sb_cands_1[0].album, "叶惠美")
+        self.assertTrue(any("smartbox_new.fcg" in url for _, url, _ in sb_client_1.calls))
+        self.assertTrue(any("fcg_play_single_song.fcg" in url for _, url, _ in sb_client_1.calls))
+
+        # 4) Second call during cooldown skips musicu.fcg POSTs completely
+        sb_client_2 = _TieredSearchClient("both_2001")
+        sb_cands_2 = asyncio.run(sb_provider.search(sb_client_2, "晴天"))
+        self.assertEqual(len(sb_cands_2), 1)
+        self.assertFalse(any(method == "POST" for method, _, _ in sb_client_2.calls))
+
+    def test_qq_smartbox_retries_without_artist_prefix_when_full_query_empty(self) -> None:
+        class _ArtistRetryClient:
+            def __init__(self) -> None:
+                self.keys: list[str] = []
+
+            async def post(self, url: str, **kwargs):
+                return _FakeResp(
+                    200,
+                    {
+                        "code": 0,
+                        "music.search.SearchCgiService.DoSearchForQQMusicMobile": {"code": 2001, "data": {}},
+                        "req_1": {"code": 2001, "data": {}},
+                    },
+                )
+
+            async def get(self, url: str, **kwargs):
+                params = kwargs.get("params") or {}
+                if "smartbox_new.fcg" in url:
+                    key = params.get("key", "")
+                    self.keys.append(key)
+                    if key == "天天天国地獄国":
+                        return _FakeResp(
+                            200,
+                            {
+                                "code": 0,
+                                "data": {
+                                    "song": {
+                                        "itemlist": [
+                                            {
+                                                "id": "557565408",
+                                                "mid": "002PZvdE1EqUQV",
+                                                "name": "天天天国地獄国",
+                                                "singer": "Aiobahn +81",
+                                            }
+                                        ]
+                                    }
+                                },
+                            },
+                        )
+                    return _FakeResp(200, {"code": 0, "data": {"song": {"itemlist": []}}})
+                return _FakeResp(200, {"code": 0, "data": []})
+
+        client = _ArtistRetryClient()
+        cands = asyncio.run(
+            QQMusicProvider().search(client, "Aiobahn 天天天国地獄国", artist="Aiobahn")
+        )
+        self.assertEqual(client.keys, ["Aiobahn 天天天国地獄国", "天天天国地獄国"])
+        self.assertEqual(len(cands), 1)
+        self.assertEqual(cands[0].candidate_id, "002PZvdE1EqUQV:557565408")
 
     def test_qq_fetch_lyric_download_malformed_xml_with_plaintext_trans_and_qrc_roma(self) -> None:
         orig_xml = (
@@ -740,7 +925,11 @@ class QQMusicProviderTests(unittest.TestCase):
         class _LyricDownloadClient:
             async def post(self, url: str, **kwargs):
                 if "lyric_download.fcg" in url:
-                    return _FakeTextResp(200, text=malformed_envelope)
+                    return _FakeTextResp(
+                        200,
+                        text="latin1-garbled",
+                        content=malformed_envelope.encode("utf-8"),
+                    )
                 return _FakeTextResp(404)
 
             async def get(self, url: str, **kwargs):
@@ -756,11 +945,35 @@ class QQMusicProviderTests(unittest.TestCase):
         self.assertEqual(res.parsed.lines[1].translation, "")
         self.assertEqual(res.parsed.lines[1].romaji, "kuha")
 
-    def test_qq_fetch_falls_back_from_broken_qrc_to_lrc(self) -> None:
-        lrc_b64 = base64.b64encode("[00:05.00]降级LRC歌词\n".encode("utf-8")).decode("ascii")
-        trans_b64 = base64.b64encode("[00:05.00]Fallback Trans\n".encode("utf-8")).decode("ascii")
+    def test_qq_fetch_upgrades_line_lrc_to_qrc_and_handles_jsonp_query_new(self) -> None:
+        lrc_plain = "[00:05.00]降级LRC歌词\n"
+        qrc_xml = (
+            '<?xml version="1.0" encoding="utf-8"?><QrcInfos><LyricInfo>'
+            '<Lyric_1 LyricType="1" LyricContent="[5000,1000]逐(5000,500)字(5500,500)"/>'
+            "</LyricInfo></QrcInfos>"
+        )
 
-        class _BrokenQrcFallbackClient:
+        class _UpgradeToQrcClient:
+            async def post(self, url: str, **kwargs):
+                if "lyric_download.fcg" in url:
+                    return _FakeTextResp(200, text=f"<content><![CDATA[{lrc_plain}]]></content>")
+                return _FakeResp(
+                    200,
+                    {"req_1": {"data": {"lyric": _encrypt_qrc_hex(qrc_xml), "trans": "", "roma": ""}}},
+                )
+
+            async def get(self, url: str, **kwargs):
+                return _FakeResp(404, {})
+
+        upgraded = asyncio.run(QQMusicProvider().fetch(_UpgradeToQrcClient(), "0039MnYb0qxYhV:97773"))
+        assert upgraded is not None
+        self.assertEqual(upgraded.parsed.format, "qrc")
+        self.assertTrue(upgraded.parsed.is_syllable)
+
+        lrc_b64 = base64.b64encode("[00:05.00]JSONP LRC歌词\n".encode("utf-8")).decode("ascii")
+        trans_b64 = base64.b64encode("[00:05.00]JSONP Trans\n".encode("utf-8")).decode("ascii")
+
+        class _JsonpFallbackClient:
             async def post(self, url: str, **kwargs):
                 if "lyric_download.fcg" in url:
                     return _FakeTextResp(200, text="<content><![CDATA[" + ("DEADBEEF" * 8) + "]]></content>")
@@ -770,14 +983,15 @@ class QQMusicProviderTests(unittest.TestCase):
                 )
 
             async def get(self, url: str, **kwargs):
-                return _FakeResp(200, {"code": 0, "lyric": lrc_b64, "trans": trans_b64})
+                jsonp_body = f'MusicJsonCallback({json.dumps({"code": 0, "lyric": lrc_b64, "trans": trans_b64})})'
+                return _FakeTextResp(200, text=jsonp_body, payload=None)
 
-        res = asyncio.run(QQMusicProvider().fetch(_BrokenQrcFallbackClient(), "0039MnYb0qxYhV:97773"))
+        res = asyncio.run(QQMusicProvider().fetch(_JsonpFallbackClient(), "0039MnYb0qxYhV:97773"))
         assert res is not None
         self.assertEqual(res.parsed.format, "lrc")
         self.assertFalse(res.parsed.is_syllable)
-        self.assertEqual(res.parsed.lines[0].text, "降级LRC歌词")
-        self.assertEqual(res.parsed.lines[0].translation, "Fallback Trans")
+        self.assertEqual(res.parsed.lines[0].text, "JSONP LRC歌词")
+        self.assertEqual(res.parsed.lines[0].translation, "JSONP Trans")
 
 
 if __name__ == "__main__":
