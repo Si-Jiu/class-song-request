@@ -69,6 +69,7 @@ jobs:
   docker-build-check:
     name: Docker Build (${{ matrix.service }})
     runs-on: ubuntu-latest
+    needs: [backend-test, frontend-test]
     strategy:
       fail-fast: false
       matrix:
@@ -92,5 +93,5 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
           push: false
-          cache-from: type=gha,scope=docker-${{ matrix.service }}-amd64
-          cache-to: type=gha,mode=max,scope=docker-${{ matrix.service }}-amd64
+          cache-from: type=gha,scope=ci-${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=ci-${{ matrix.service }}

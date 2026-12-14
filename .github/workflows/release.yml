@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 jobs:
-  validate:
-    name: Validate Tag
+  validate-and-test:
+    name: Validate Tag & Run Tests
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
@@ -38,11 +38,6 @@ jobs:
           echo "is_prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
           echo "repo_lower=${GITHUB_REPOSITORY,,}" >> "${GITHUB_OUTPUT}"
 
-  test-backend:
-    name: Backend Tests (Python 3.12)
-    runs-on: ubuntu-latest
-    needs: validate
-    steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -53,27 +48,6 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
-      - name: Install system dependencies (ffmpeg)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
-
-      - name: Install Python dependencies
-        run: pip install -r backend/requirements.txt
-
-      - name: Run backend pytest suite
-        run: |
-          mkdir -p /tmp/release-data /tmp/release-downloads
-          DATA_DIR=/tmp/release-data DOWNLOAD_DIR=/tmp/release-downloads PYTHONPATH=backend pytest backend/tests -v
-
-  test-frontend:
-    name: Frontend Tests & Vite Build
-    runs-on: ubuntu-latest
-    needs: validate
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
@@ -81,68 +55,30 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install frontend dependencies
-        run: npm --prefix frontend ci --no-audit --no-fund
+      - name: Install system dependencies (ffmpeg)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install Python & frontend dependencies
+        run: |
+          pip install -r backend/requirements.txt
+          npm --prefix frontend ci
+
+      - name: Run backend pytest suite
+        run: |
+          mkdir -p /tmp/release-data /tmp/release-downloads
+          DATA_DIR=/tmp/release-data DOWNLOAD_DIR=/tmp/release-downloads PYTHONPATH=backend pytest backend/tests -v
 
       - name: Run frontend unit tests & Vite build
         run: |
           node --test frontend/tests/*.test.mjs
           npm --prefix frontend run build
 
-  publish-frontend:
-    name: Build & Push GHCR (frontend)
+  publish-ghcr:
+    name: Build & Push GHCR (${{ matrix.service }})
     runs-on: ubuntu-latest
-    needs: [validate, test-backend, test-frontend]
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract Docker metadata
-        id: docker_meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ needs.validate.outputs.repo_lower }}/frontend
-          flavor: |
-            latest=auto
-          tags: |
-            type=semver,pattern=v{{version}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-          labels: |
-            org.opencontainers.image.licenses=Apache-2.0
-
-      - name: Build and push multi-arch frontend image
-        uses: docker/build-push-action@v6
-        with:
-          context: ./frontend
-          file: ./frontend/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.docker_meta.outputs.tags }}
-          labels: ${{ steps.docker_meta.outputs.labels }}
-          cache-from: |
-            type=gha,scope=docker-frontend-multi
-            type=gha,scope=docker-frontend-amd64
-          cache-to: type=gha,mode=max,scope=docker-frontend-multi
-
-  build-backend:
-    name: Build GHCR (backend ${{ matrix.arch }})
-    needs: [validate, test-backend, test-frontend]
-    runs-on: ${{ matrix.arch == 'arm64' && github.event.repository.private == false && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    needs: validate-and-test
     permissions:
       contents: read
       packages: write
@@ -150,19 +86,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: linux/amd64
-            arch: amd64
-          - platform: linux/arm64
-            arch: arm64
+          - service: backend
+            context: ./backend
+            dockerfile: ./backend/Dockerfile
+          - service: frontend
+            context: ./frontend
+            dockerfile: ./frontend/Dockerfile
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up QEMU (private repo fallback)
-        if: matrix.arch == 'arm64' && github.event.repository.private != false
+      - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm64
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -178,7 +113,7 @@ jobs:
         id: docker_meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ needs.validate.outputs.repo_lower }}/backend
+          images: ghcr.io/${{ needs.validate-and-test.outputs.repo_lower }}/${{ matrix.service }}
           flavor: |
             latest=auto
           tags: |
@@ -189,105 +124,29 @@ jobs:
           labels: |
             org.opencontainers.image.licenses=Apache-2.0
 
-      - name: Build and push backend digest (${{ matrix.arch }})
-        id: build
+      - name: Build and push multi-arch Docker image
         uses: docker/build-push-action@v6
         with:
-          context: ./backend
-          file: ./backend/Dockerfile
-          platforms: ${{ matrix.platform }}
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.docker_meta.outputs.tags }}
           labels: ${{ steps.docker_meta.outputs.labels }}
-          outputs: type=image,name=ghcr.io/${{ needs.validate.outputs.repo_lower }}/backend,push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=docker-backend-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=docker-backend-${{ matrix.arch }}
-
-      - name: Export digest
-        run: |
-          mkdir -p "${{ runner.temp }}/digests"
-          digest="${{ steps.build.outputs.digest }}"
-          touch "${{ runner.temp }}/digests/${digest#sha256:}"
-
-      - name: Upload digest artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: digests-backend-${{ matrix.arch }}
-          path: ${{ runner.temp }}/digests/*
-          if-no-files-found: error
-          retention-days: 1
-
-  merge-backend:
-    name: Merge Manifests (backend)
-    runs-on: ubuntu-latest
-    needs: [validate, build-backend]
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - name: Download backend digests
-        uses: actions/download-artifact@v4
-        with:
-          path: ${{ runner.temp }}/digests
-          pattern: digests-backend-*
-          merge-multiple: true
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract Docker metadata
-        id: docker_meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ needs.validate.outputs.repo_lower }}/backend
-          flavor: |
-            latest=auto
-          tags: |
-            type=semver,pattern=v{{version}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-          labels: |
-            org.opencontainers.image.licenses=Apache-2.0
-
-      - name: Create and push multi-arch manifest
-        env:
-          META_TAGS: ${{ steps.docker_meta.outputs.tags }}
-          REPO_LOWER: ${{ needs.validate.outputs.repo_lower }}
-          DIGESTS_DIR: ${{ runner.temp }}/digests
-        run: |
-          TAGS_ARGS=()
-          while IFS= read -r tag; do
-            [ -n "${tag}" ] && TAGS_ARGS+=("-t" "${tag}")
-          done <<< "${META_TAGS}"
-
-          DIGESTS=()
-          for f in "${DIGESTS_DIR}"/*; do
-            [ -e "${f}" ] || continue
-            digest_hex="${f##*/}"
-            DIGESTS+=("ghcr.io/${REPO_LOWER}/backend@sha256:${digest_hex}")
-          done
-
-          docker buildx imagetools create "${TAGS_ARGS[@]}" "${DIGESTS[@]}"
-          first_tag="$(head -n1 <<< "${META_TAGS}")"
-          docker buildx imagetools inspect "${first_tag}"
+          cache-from: type=gha,scope=release-${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.service }}
 
   release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
-    needs: [validate, publish-frontend, merge-backend]
+    needs: [validate-and-test, publish-ghcr]
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      TAG: ${{ needs.validate.outputs.tag }}
-      IS_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
-      REPO_LOWER: ${{ needs.validate.outputs.repo_lower }}
+      TAG: ${{ needs.validate-and-test.outputs.tag }}
+      IS_PRERELEASE: ${{ needs.validate-and-test.outputs.is_prerelease }}
+      REPO_LOWER: ${{ needs.validate-and-test.outputs.repo_lower }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
