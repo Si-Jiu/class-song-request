@@ -68,7 +68,16 @@ class Config:
     def from_env(cls) -> "Config":
         data_dir = Path(os.getenv("DATA_DIR", "/data").strip() or "/data")
         download_dir = Path(os.getenv("DOWNLOAD_DIR", "/downloads").strip() or "/downloads")
-        cookies_file = Path(os.getenv("COOKIES_FILE", "/cookies/cookies.txt").strip() or "/cookies/cookies.txt")
+        cookies_env = os.getenv("COOKIES_FILE", "").strip()
+        if cookies_env:
+            cookies_file = Path(cookies_env)
+        else:
+            default_cookies = Path("/cookies/cookies.txt")
+            local_cookies = data_dir.parent / "cookies" / "cookies.txt"
+            if not default_cookies.exists() and (local_cookies.exists() or local_cookies.parent.exists()):
+                cookies_file = local_cookies
+            else:
+                cookies_file = default_cookies
         admin_password = os.getenv("ADMIN_PASSWORD", "").strip() or "admin123"
         admin_secret_key = _load_or_create_secret(data_dir)
 

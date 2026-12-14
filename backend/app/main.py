@@ -25,6 +25,7 @@ from .database import Database, utc_now_iso
 from .downloader import (
     DownloadManager,
     fallback_title_from_url,
+    inspect_cookies_file,
     probe_url,
     sanitize_filename_part,
 )
@@ -84,6 +85,26 @@ def _mime_for_path(path: Path) -> str:
     return guessed or "application/octet-stream"
 
 
+def _detect_js_runtime() -> tuple[str, bool]:
+    """Detect supported JS runtimes for YouTube EJS extraction (Deno >= 2.3.0 or Node >= 22)."""
+    try:
+        from yt_dlp.utils._jsruntime import DenoJsRuntime, NodeJsRuntime
+
+        for label, runtime_cls in (("deno", DenoJsRuntime), ("node", NodeJsRuntime)):
+            info = runtime_cls().info
+            if info and info.supported:
+                version = f" {info.version}" if getattr(info, "version", None) else ""
+                return f"{label}{version}", True
+    except Exception:
+        pass
+
+    if shutil.which("deno"):
+        return "deno", True
+    if shutil.which("node"):
+        return "node", False
+    return "none", False
+
+
 def _collect_diagnostics() -> dict[str, Any]:
     cfg = cfg_module.config
     download_dir = cfg.download_dir
@@ -98,13 +119,20 @@ def _collect_diagnostics() -> dict[str, Any]:
                 except OSError:
                     pass
 
-    cookies_file = cfg.cookies_file
-    cookies_exists = cookies_file.exists() and cookies_file.is_file() and cookies_file.stat().st_size > 0
+    cookie_diag = inspect_cookies_file(cfg.cookies_file)
+    js_runtime, js_runtime_supported = _detect_js_runtime()
     return {
         "yt_dlp_version": getattr(yt_dlp.version, "__version__", "unknown"),
         "ffmpeg_available": bool(shutil.which("ffmpeg")),
-        "nodejs_available": bool(shutil.which("node")),
-        "cookies_exists": cookies_exists,
+        "nodejs_available": js_runtime_supported or bool(shutil.which("node")),
+        "js_runtime": js_runtime,
+        "js_runtime_supported": js_runtime_supported,
+        "cookies_exists": cookie_diag["exists"],
+        "cookies_valid": cookie_diag["valid"],
+        "cookies_count": cookie_diag["count"],
+        "cookies_youtube_auth": cookie_diag["youtube_auth"],
+        "cookies_bilibili_auth": cookie_diag["bilibili_auth"],
+        "cookies_error": cookie_diag["error"],
         "download_count": download_count,
         "download_total_bytes": download_total_bytes,
         "using_default_password": cfg.using_default_password,
