@@ -538,3 +538,42 @@ def test_admin_edit_song_metadata(isolated_env) -> None:
     assert fetched["title"] == "新歌名 - 歌手"
     assert fetched["requester"] == "新同学"
     assert fetched["message"] == ""
+
+
+def test_ytdlp_cookie_opt_does_not_modify_or_fail_on_readonly_cookies_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+    import yt_dlp
+
+    cookies_file = tmp_path / "cookies.txt"
+    original_content = (
+        "# Netscape HTTP Cookie File\n"
+        ".bilibili.com\tTRUE\t/\tFALSE\t2147483647\tSESSDATA\tinitial_secret\n"
+    )
+    cookies_file.write_text(original_content, encoding="utf-8")
+    monkeypatch.setenv("COOKIES_FILE", str(cookies_file))
+    cfg_module.reload_config()
+
+    before_mtime_ns = cookies_file.stat().st_mtime_ns
+    opt = downloader_module._cookie_opt()
+    assert isinstance(opt.get("cookiefile"), io.StringIO)
+
+    with yt_dlp.YoutubeDL({"quiet": True, **opt}) as ydl:
+        cookies = list(ydl.cookiejar)
+        assert len(cookies) == 1
+        assert cookies[0].name == "SESSDATA"
+        assert cookies[0].value == "initial_secret"
+        ydl.cookiejar.clear()
+
+    assert cookies_file.read_text(encoding="utf-8") == original_content
+    assert cookies_file.stat().st_mtime_ns == before_mtime_ns
+
+    # Also verify read-only permissions (0444) do not fail during YoutubeDL.close()
+    cookies_file.chmod(0o444)
+    try:
+        with yt_dlp.YoutubeDL({"quiet": True, **downloader_module._cookie_opt()}) as ydl:
+            assert len(list(ydl.cookiejar)) == 1
+    finally:
+        cookies_file.chmod(0o644)

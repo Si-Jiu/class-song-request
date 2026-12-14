@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import re
 import time
@@ -81,7 +82,14 @@ def fallback_title_from_url(url: str) -> str:
 def _cookie_opt() -> dict[str, Any]:
     cookies_file = cfg_module.config.cookies_file
     if cookies_file.exists() and cookies_file.is_file() and cookies_file.stat().st_size > 0:
-        return {"cookiefile": str(cookies_file)}
+        try:
+            raw_text = cookies_file.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError as exc:
+            logger.warning("Failed to read cookies file %s: %s", cookies_file, exc)
+            return {}
+        if raw_text.strip():
+            # Pass an in-memory StringIO stream so yt-dlp's close() never writes back to cookies.txt.
+            return {"cookiefile": io.StringIO(raw_text)}
     return {}
 
 
