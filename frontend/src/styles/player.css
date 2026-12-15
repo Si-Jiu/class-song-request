@@ -148,20 +148,25 @@ body {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 6px 8px 16px;
+  padding: 8px 12px 16px;
   scroll-behavior: smooth;
 }
 
 #playlist-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
+  width: 100%;
   padding: 0;
+  box-sizing: border-box;
 }
 
 #playlist-list mdui-list-item {
-  --padding-start: 10px;
-  --padding-end: 10px;
+  --shape-corner-rounded: var(--mdui-shape-corner-medium);
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
 }
 
 .track-row {
@@ -170,14 +175,15 @@ body {
   gap: 12px;
   width: 100%;
   min-width: 0;
-  padding: 6px 2px;
+  padding: 8px 10px;
+  box-sizing: border-box;
 }
 
 .track-thumb-wrap {
   position: relative;
   width: 48px;
   height: 48px;
-  border-radius: var(--mdui-shape-corner-medium);
+  border-radius: var(--mdui-shape-corner-small);
   overflow: hidden;
   flex-shrink: 0;
   background-color: rgb(var(--mdui-color-surface-container-highest));
@@ -303,6 +309,17 @@ mdui-list-item[active] .track-title {
   font-size: 0.75rem;
   color: rgb(var(--mdui-color-on-surface-variant));
   font-variant-numeric: tabular-nums;
+}
+
+mdui-list-item[active] .track-sub,
+mdui-list-item[active] .track-duration {
+  color: rgb(var(--mdui-color-on-secondary-container));
+  opacity: 0.82;
+}
+
+mdui-list-item[active] .track-format-chip {
+  background-color: rgba(var(--mdui-color-on-secondary-container), 0.12);
+  color: rgb(var(--mdui-color-on-secondary-container));
 }
 
 .playlist-empty {
