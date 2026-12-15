@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import http.cookiejar
 import io
 import logging
 import re
@@ -11,7 +10,6 @@ from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
 import yt_dlp
-from yt_dlp.cookies import YoutubeDLCookieJar
 
 from . import config as cfg_module
 from .database import Database, utc_now_iso
@@ -81,188 +79,29 @@ def fallback_title_from_url(url: str) -> str:
         return "未知曲目"
 
 
-class _YtdlpLogger:
-    """Forward yt-dlp warnings and errors to the application logger."""
-
-    def debug(self, msg: str) -> None:
-        if msg.startswith("[debug] "):
-            logger.debug("%s", msg)
-
-    def warning(self, msg: str) -> None:
-        logger.warning("yt-dlp: %s", msg)
-
-    def error(self, msg: str) -> None:
-        logger.error("yt-dlp: %s", msg)
-
-
-_YTDLP_LOGGER = _YtdlpLogger()
-_NETSCAPE_HEADER = "# Netscape HTTP Cookie File"
-_YOUTUBE_AUTH_COOKIE_NAMES = frozenset({"LOGIN_INFO", "SAPISID", "__Secure-1PAPISID", "__Secure-3PAPISID"})
-
-
-def _normalize_netscape_cookies(raw_text: str) -> str:
-    """Normalize Netscape cookies.txt text for strict CookieJar loading without writing to disk."""
-    cleaned = raw_text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
-    stripped_start = cleaned.lstrip()
-    if not stripped_start:
-        raise ValueError("Cookies file is empty")
-    if stripped_start[0] in ("{", "["):
-        raise ValueError("JSON cookie format is unsupported; export Netscape cookies.txt")
-
-    normalized_lines: list[str] = [_NETSCAPE_HEADER]
-    cookie_line_count = 0
-
-    for raw_line in cleaned.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        http_only = False
-        body = line
-        if line.startswith("#HttpOnly_"):
-            http_only = True
-            body = line[len("#HttpOnly_") :]
-        elif line.startswith("#"):
-            # Skip comments/header lines; standard header is already prepended at line 1.
-            continue
-
-        if "\t" in body:
-            parts = body.split("\t")
-        else:
-            parts = re.split(r"\s+", body, maxsplit=6)
-
-        if len(parts) < 6:
-            continue
-        if len(parts) == 6:
-            parts.append("")
-
-        domain, _flag, path, secure, expiration, name, value = (p.strip() for p in parts[:7])
-        if not domain or not name:
-            continue
-
-        flag = "TRUE" if domain.startswith(".") else "FALSE"
-        norm_secure = "TRUE" if secure.upper() in ("TRUE", "1") else "FALSE"
-        try:
-            norm_exp = str(int(float(expiration))) if expiration else "0"
-        except ValueError:
-            norm_exp = "0"
-
-        prefix = "#HttpOnly_" if http_only else ""
-        normalized_lines.append(
-            f"{prefix}{domain}\t{flag}\t{path or '/'}\t{norm_secure}\t{norm_exp}\t{name}\t{value}"
-        )
-        cookie_line_count += 1
-
-    if cookie_line_count == 0:
-        raise ValueError("No valid Netscape cookie entries found")
-
-    return "\n".join(normalized_lines) + "\n"
-
-
-def _load_cookies_text(cookies_file: Path) -> tuple[str | None, list[http.cookiejar.Cookie], str | None]:
-    """Read, normalize, and test-load cookies.txt in memory."""
-    if not (cookies_file.exists() and cookies_file.is_file() and cookies_file.stat().st_size > 0):
-        return None, [], None
-
-    try:
-        raw_text = cookies_file.read_text(encoding="utf-8-sig", errors="replace")
-    except OSError as exc:
-        return None, [], f"Read failed: {exc}"
-
-    try:
-        normalized = _normalize_netscape_cookies(raw_text)
-    except ValueError as exc:
-        return None, [], str(exc)
-
-    jar = YoutubeDLCookieJar()
-    try:
-        # _really_load reads directly from the in-memory StringIO without touching disk.
-        jar._really_load(io.StringIO(normalized), "<cookies.txt>", ignore_discard=True, ignore_expires=True)
-    except Exception as exc:
-        return None, [], f"Cookie parse failed: {exc}"
-
-    cookies = list(jar)
-    if not cookies:
-        return None, [], "No valid cookies parsed"
-    return normalized, cookies, None
-
-
-def inspect_cookies_file(cookies_file: Path | None = None) -> dict[str, Any]:
-    """Inspect cookies.txt validity and platform authentication cookies without modifying disk."""
-    target = cookies_file or cfg_module.config.cookies_file
-    exists = target.exists() and target.is_file() and target.stat().st_size > 0
-    if not exists:
-        return {
-            "exists": False,
-            "valid": False,
-            "count": 0,
-            "youtube_auth": False,
-            "bilibili_auth": False,
-            "error": None,
-        }
-
-    _, cookies, error = _load_cookies_text(target)
-    if error is not None:
-        return {
-            "exists": True,
-            "valid": False,
-            "count": 0,
-            "youtube_auth": False,
-            "bilibili_auth": False,
-            "error": error,
-        }
-
-    now = time.time()
-    active_cookies = [c for c in cookies if not c.is_expired(now)]
-    youtube_auth = any(
-        (c.domain.endswith("youtube.com") or c.domain.endswith("google.com"))
-        and c.name in _YOUTUBE_AUTH_COOKIE_NAMES
-        for c in active_cookies
-    )
-    bilibili_auth = any(
-        c.domain.endswith("bilibili.com") and c.name == "SESSDATA"
-        for c in active_cookies
-    )
-
-    return {
-        "exists": True,
-        "valid": bool(active_cookies),
-        "count": len(active_cookies),
-        "youtube_auth": youtube_auth,
-        "bilibili_auth": bilibili_auth,
-        "error": None if active_cookies else "All cookies are expired",
-    }
-
-
 def _cookie_opt() -> dict[str, Any]:
     cookies_file = cfg_module.config.cookies_file
-    normalized, _, error = _load_cookies_text(cookies_file)
-    if error:
-        logger.warning("Cookies file %s could not be loaded: %s", cookies_file, error)
-        return {}
-    if normalized:
-        # Pass an in-memory StringIO stream so yt-dlp's close() never writes back to cookies.txt.
-        return {"cookiefile": io.StringIO(normalized)}
+    if cookies_file.exists() and cookies_file.is_file() and cookies_file.stat().st_size > 0:
+        try:
+            raw_text = cookies_file.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError as exc:
+            logger.warning("Failed to read cookies file %s: %s", cookies_file, exc)
+            return {}
+        if raw_text.strip():
+            # Pass an in-memory StringIO stream so yt-dlp's close() never writes back to cookies.txt.
+            return {"cookiefile": io.StringIO(raw_text)}
     return {}
-
-
-def _common_ytdlp_opts() -> dict[str, Any]:
-    """Shared yt-dlp options for cookies, logging, and YouTube JS/EJS runtime support."""
-    return {
-        "quiet": True,
-        "logger": _YTDLP_LOGGER,
-        "js_runtimes": {"deno": {}, "node": {}},
-        "remote_components": ["ejs:github"],
-        **_cookie_opt(),
-    }
 
 
 def _extract_metadata_sync(url: str) -> dict[str, Any]:
     ydl_opts: dict[str, Any] = {
-        **_common_ytdlp_opts(),
+        "quiet": True,
+        "no_warnings": True,
         "noplaylist": True,
         "skip_download": True,
         "socket_timeout": 15,
         "retries": 1,
+        **_cookie_opt(),
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=False)
@@ -580,15 +419,17 @@ class DownloadManager:
                         captured_paths.append(fp)
 
             ydl_opts: dict[str, Any] = {
-                **_common_ytdlp_opts(),
                 "outtmpl": str(download_dir / f"{prefix}.%(ext)s"),
                 "noplaylist": True,
+                "quiet": True,
+                "no_warnings": True,
                 "max_filesize": cfg_module.config.max_filesize_mb * 1024 * 1024,
                 "socket_timeout": 20,
                 "retries": 2,
                 "fragment_retries": 2,
                 "progress_hooks": [progress_hook],
                 "postprocessor_hooks": [pp_hook],
+                **_cookie_opt(),
                 **_platform_download_opts(song["url"], song.get("platform") or ""),
             }
 
