@@ -1,3 +1,5 @@
+import { t } from './i18n/index.js';
+
 const FALLBACK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" fill="#cde7ec"/><path d="M74 30v42.2A12.8 12.8 0 1 0 82 84V44h16V30H74zm-28 16v30.2A12.8 12.8 0 1 0 54 88V46H46z" fill="#006874" opacity="0.72"/></svg>`;
 
 export const FALLBACK_COVER = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(FALLBACK_SVG)}`;
@@ -45,9 +47,9 @@ export function formatRelativeTime(iso) {
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return '';
   const diffSec = Math.floor((Date.now() - ts) / 1000);
-  if (diffSec < 30) return '刚刚';
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  if (diffSec < 30) return t('time.justNow');
+  if (diffSec < 3600) return t('time.minutesAgo', { n: Math.floor(diffSec / 60) });
+  if (diffSec < 86400) return t('time.hoursAgo', { n: Math.floor(diffSec / 3600) });
   const d = new Date(ts);
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
@@ -59,25 +61,25 @@ export function formatRelativeTime(iso) {
 export function statusMeta(song) {
   switch (song.status) {
     case 'pending':
-      return { label: '待审核', icon: 'schedule', cssClass: 'status-pending' };
+      return { label: t('status.pending'), icon: 'schedule', cssClass: 'status-pending' };
     case 'queued':
-      return { label: '排队中', icon: 'hourglass_top', cssClass: 'status-queued' };
+      return { label: t('status.queued'), icon: 'hourglass_top', cssClass: 'status-queued' };
     case 'downloading': {
       const pct = Math.round(Number(song.progress || 0));
       return {
-        label: `下载中 ${pct}%`,
+        label: t('status.downloading', { pct }),
         icon: 'downloading',
         cssClass: 'status-downloading',
       };
     }
     case 'completed':
-      return { label: '已下载', icon: 'check_circle', cssClass: 'status-completed' };
+      return { label: t('status.completed'), icon: 'check_circle', cssClass: 'status-completed' };
     case 'rejected':
-      return { label: '已拒绝', icon: 'cancel', cssClass: 'status-rejected' };
+      return { label: t('status.rejected'), icon: 'cancel', cssClass: 'status-rejected' };
     case 'failed':
-      return { label: '下载失败', icon: 'error', cssClass: 'status-failed' };
+      return { label: t('status.failed'), icon: 'error', cssClass: 'status-failed' };
     default:
-      return { label: song.status || '未知', icon: 'help', cssClass: 'status-queued' };
+      return { label: song.status || t('status.unknown'), icon: 'help', cssClass: 'status-queued' };
   }
 }
 

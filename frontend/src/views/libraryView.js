@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.js';
 import { state } from '../state.js';
 import {
   bindCoverFallbacks,
@@ -12,8 +13,8 @@ import {
 export function mountLibraryView(container, { onNavigate, onPlaySong }) {
   container.innerHTML = `
     <header class="page-header">
-      <h1 class="page-title">班级已下载曲库</h1>
-      <p class="page-subtitle">所有管理员已审核通过并由 yt-dlp 下载完成的文件都会出现在这里，可直接试听或保存。</p>
+      <h1 class="page-title">${escapeHtml(t('library.title'))}</h1>
+      <p class="page-subtitle">${escapeHtml(t('library.subtitle'))}</p>
     </header>
 
     <div class="toolbar-row">
@@ -22,7 +23,7 @@ export function mountLibraryView(container, { onNavigate, onPlaySong }) {
         class="toolbar-search"
         variant="outlined"
         icon="search"
-        placeholder="搜索曲库中的歌曲、歌手或点歌人"
+        placeholder="${escapeHtml(t('library.searchPlaceholder'))}"
         value="${escapeHtml(state.libraryQuery)}"
         clearable
       ></mdui-text-field>
@@ -57,8 +58,8 @@ export function renderLibraryList(container, { onNavigate, onPlaySong }) {
     listEl.innerHTML = `
       <div class="empty-state">
         <mdui-icon name="library_music--outlined"></mdui-icon>
-        <p>${q ? '曲库中没有找到匹配的歌曲' : '班级曲库还没有已下载完成的歌曲'}</p>
-        ${!q ? `<mdui-button variant="tonal" icon="add" id="library-goto-request">去点一首歌</mdui-button>` : ''}
+        <p>${escapeHtml(q ? t('library.emptyFiltered') : t('library.emptyAll'))}</p>
+        ${!q ? `<mdui-button variant="tonal" icon="add" id="library-goto-request">${escapeHtml(t('library.gotoRequest'))}</mdui-button>` : ''}
       </div>
     `;
     const btn = listEl.querySelector('#library-goto-request');
@@ -74,12 +75,13 @@ export function renderLibraryList(container, { onNavigate, onPlaySong }) {
       const dur = formatDuration(song.duration);
       const size = formatFileSize(song.file_size);
       const isVideo = (song.format || '').toLowerCase() === 'mp4';
+      const completedRelative = formatRelativeTime(song.completed_at || song.created_at);
 
       return `
         <mdui-card variant="outlined" class="song-card" data-song-card="${song.id}">
           <div class="song-card-main">
             <div class="song-thumb-wrap">
-              <img class="song-thumb" src="${thumb}" alt="封面" referrerpolicy="no-referrer" data-cover-img />
+              <img class="song-thumb" src="${thumb}" alt="${escapeHtml(t('common.coverAlt'))}" referrerpolicy="no-referrer" data-cover-img />
               ${dur ? `<span class="song-duration-tag">${escapeHtml(dur)}</span>` : ''}
             </div>
 
@@ -93,11 +95,11 @@ export function renderLibraryList(container, { onNavigate, onPlaySong }) {
               </div>
 
               <div class="song-meta-line">
-                <span class="platform-tag">${escapeHtml(song.platform || '媒体')}</span>
+                <span class="platform-tag">${escapeHtml(song.platform || t('common.media'))}</span>
                 ${song.artist ? `<span>${escapeHtml(song.artist)}</span>` : ''}
-                <span>由 ${escapeHtml(song.requester)} 点播</span>
+                <span>${escapeHtml(t('library.requestedBy', { requester: song.requester }))}</span>
                 ${size ? `<span>${escapeHtml(size)}</span>` : ''}
-                <span>完成于 ${escapeHtml(formatRelativeTime(song.completed_at || song.created_at))}</span>
+                <span>${escapeHtml(t('library.completedAt', { time: completedRelative }))}</span>
               </div>
 
               ${song.message ? `<p class="song-message">“${escapeHtml(song.message)}”</p>` : ''}
@@ -107,13 +109,13 @@ export function renderLibraryList(container, { onNavigate, onPlaySong }) {
           <div class="song-actions-row">
             ${canAccessFile ? `
               <mdui-button variant="filled" icon="${isVideo ? 'smart_display' : 'play_arrow'}" data-play-song-id="${song.id}">
-                ${isVideo ? '播放视频' : '播放试听'}
+                ${escapeHtml(isVideo ? t('library.playVideo') : t('library.playAudio'))}
               </mdui-button>
               <mdui-button variant="outlined" icon="download" href="/api/songs/${song.id}/file?download=1">
-                保存文件
+                ${escapeHtml(t('library.saveFile'))}
               </mdui-button>
             ` : `
-              <span class="supported-hint">管理员已开启仅限后台下载模式</span>
+              <span class="supported-hint">${escapeHtml(t('library.restrictedBanner'))}</span>
             `}
           </div>
         </mdui-card>

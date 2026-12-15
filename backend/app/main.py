@@ -20,22 +20,29 @@ from .auth import (
     require_admin,
     verify_password,
 )
+from .cover_cache import delete_cached_covers, get_or_fetch_cover
 from .database import Database, utc_now_iso
 from .downloader import (
     DownloadManager,
     fallback_title_from_url,
+    inspect_cookies_file,
     probe_url,
     sanitize_filename_part,
 )
 from .events import EventBus
+from .lyrics.models import LyricsParseError
+from .lyrics.service import LyricsService
 from .models import (
     AdminLoginRequest,
     ApproveRequest,
+    LyricsOffsetRequest,
+    LyricsSaveRequest,
     ProbeRequest,
     RejectRequest,
     RetryRequest,
     SettingsUpdateRequest,
     SongCreateRequest,
+    SongUpdateRequest,
 )
 from .url_validator import URLValidationError, validate_media_url
 
@@ -53,6 +60,7 @@ def _format_settings_payload(raw: dict[str, str]) -> dict[str, Any]:
         "max_duration_sec": max_duration,
         "public_preview": raw.get("public_preview", "true").lower() == "true",
         "allow_submissions": raw.get("allow_submissions", "true").lower() == "true",
+        "auto_fetch_lyrics": raw.get("auto_fetch_lyrics", "true").lower() == "true",
     }
 
 
@@ -77,6 +85,26 @@ def _mime_for_path(path: Path) -> str:
     return guessed or "application/octet-stream"
 
 
+def _detect_js_runtime() -> tuple[str, bool]:
+    """Detect supported JS runtimes for YouTube EJS extraction (Deno >= 2.3.0 or Node >= 22)."""
+    try:
+        from yt_dlp.utils._jsruntime import DenoJsRuntime, NodeJsRuntime
+
+        for label, runtime_cls in (("deno", DenoJsRuntime), ("node", NodeJsRuntime)):
+            info = runtime_cls().info
+            if info and info.supported:
+                version = f" {info.version}" if getattr(info, "version", None) else ""
+                return f"{label}{version}", True
+    except Exception:
+        pass
+
+    if shutil.which("deno"):
+        return "deno", True
+    if shutil.which("node"):
+        return "node", False
+    return "none", False
+
+
 def _collect_diagnostics() -> dict[str, Any]:
     cfg = cfg_module.config
     download_dir = cfg.download_dir
@@ -91,13 +119,20 @@ def _collect_diagnostics() -> dict[str, Any]:
                 except OSError:
                     pass
 
-    cookies_file = cfg.cookies_file
-    cookies_exists = cookies_file.exists() and cookies_file.is_file() and cookies_file.stat().st_size > 0
+    cookie_diag = inspect_cookies_file(cfg.cookies_file)
+    js_runtime, js_runtime_supported = _detect_js_runtime()
     return {
         "yt_dlp_version": getattr(yt_dlp.version, "__version__", "unknown"),
         "ffmpeg_available": bool(shutil.which("ffmpeg")),
-        "nodejs_available": bool(shutil.which("node")),
-        "cookies_exists": cookies_exists,
+        "nodejs_available": js_runtime_supported or bool(shutil.which("node")),
+        "js_runtime": js_runtime,
+        "js_runtime_supported": js_runtime_supported,
+        "cookies_exists": cookie_diag["exists"],
+        "cookies_valid": cookie_diag["valid"],
+        "cookies_count": cookie_diag["count"],
+        "cookies_youtube_auth": cookie_diag["youtube_auth"],
+        "cookies_bilibili_auth": cookie_diag["bilibili_auth"],
+        "cookies_error": cookie_diag["error"],
         "download_count": download_count,
         "download_total_bytes": download_total_bytes,
         "using_default_password": cfg.using_default_password,
@@ -107,7 +142,15 @@ def _collect_diagnostics() -> dict[str, Any]:
 def create_app() -> FastAPI:
     db = Database(cfg_module.config.db_path)
     events = EventBus()
-    downloader = DownloadManager(db=db, events=events)
+    lyrics_service = LyricsService(db=db, events=events)
+
+    async def _on_song_completed(song: dict[str, Any]) -> None:
+        settings = db.get_settings()
+        if settings.get("auto_fetch_lyrics", "true").lower() != "true":
+            return
+        await lyrics_service.auto_match_and_save(song, respect_manual_override=True)
+
+    downloader = DownloadManager(db=db, events=events, on_song_completed=_on_song_completed)
     rate_buckets: dict[str, list[float]] = defaultdict(list)
 
     @asynccontextmanager
@@ -126,6 +169,7 @@ def create_app() -> FastAPI:
     app.state.db = db
     app.state.events = events
     app.state.downloader = downloader
+    app.state.lyrics = lyrics_service
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
@@ -260,6 +304,13 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="未找到该点歌记录")
         return {"song": song}
 
+    @app.get("/api/songs/{song_id}/lyrics")
+    async def get_song_lyrics_readonly(song_id: int) -> dict[str, Any]:
+        song = db.get_song(song_id)
+        if not song:
+            raise HTTPException(status_code=404, detail="未找到该点歌记录")
+        return {"lyrics": lyrics_service.get_stored_lyrics(song_id)}
+
     @app.get("/api/songs/{song_id}/file")
     async def get_song_file(
         song_id: int,
@@ -289,6 +340,31 @@ def create_app() -> FastAPI:
                 content_disposition_type="attachment",
             )
         return FileResponse(path=str(file_path), media_type=media_type)
+
+    @app.get("/api/songs/{song_id}/cover")
+    async def get_song_cover(song_id: int) -> Response:
+        song = db.get_song(song_id)
+        if not song or not song.get("thumbnail"):
+            raise HTTPException(status_code=404, detail="未找到歌曲封面")
+
+        result = await get_or_fetch_cover(
+            cfg_module.config.data_dir,
+            song_id,
+            song["thumbnail"],
+            allow_private=cfg_module.config.allow_private_urls,
+        )
+        if result is None:
+            raise HTTPException(status_code=404, detail="封面不可用")
+
+        data, mime_type = result
+        return Response(
+            content=data,
+            media_type=mime_type,
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @app.get("/api/events")
     async def stream_events() -> StreamingResponse:
@@ -365,6 +441,26 @@ def create_app() -> FastAPI:
         await downloader.enqueue(song_id)
         return {"song": updated}
 
+    @app.patch("/api/admin/songs/{song_id}")
+    async def update_song_metadata(
+        song_id: int,
+        payload: SongUpdateRequest,
+        _: None = Depends(require_admin),
+    ) -> dict[str, Any]:
+        song = db.get_song(song_id)
+        if not song:
+            raise HTTPException(status_code=404, detail="未找到该点歌记录")
+
+        updates = payload.model_dump(exclude_unset=True)
+        if not updates:
+            return {"song": song}
+
+        updated = db.update_song(song_id, **updates)
+        if not updated:
+            raise HTTPException(status_code=404, detail="未找到该点歌记录")
+        events.publish("song_updated", {"song": updated})
+        return {"song": updated}
+
     @app.post("/api/admin/songs/{song_id}/reject")
     async def reject_song(
         song_id: int,
@@ -416,6 +512,26 @@ def create_app() -> FastAPI:
         await downloader.enqueue(song_id)
         return {"song": updated}
 
+    @app.patch("/api/admin/songs/{song_id}")
+    async def update_song_metadata(
+        song_id: int,
+        payload: SongUpdateRequest,
+        _: None = Depends(require_admin),
+    ) -> dict[str, Any]:
+        song = db.get_song(song_id)
+        if not song:
+            raise HTTPException(status_code=404, detail="未找到该点歌记录")
+
+        updates = payload.model_dump(exclude_unset=True)
+        if not updates:
+            return {"song": song}
+
+        updated = db.update_song(song_id, **updates)
+        if not updated:
+            raise HTTPException(status_code=404, detail="未找到该点歌记录")
+        events.publish("song_updated", {"song": updated})
+        return {"song": updated}
+
     @app.delete("/api/admin/songs/{song_id}")
     async def delete_song(
         song_id: int,
@@ -438,8 +554,118 @@ def create_app() -> FastAPI:
                     pass
 
         db.delete_song(song_id)
+        delete_cached_covers(cfg_module.config.data_dir, song_id)
         events.publish("song_deleted", {"id": song_id})
         return {"deleted": True, "id": song_id}
+
+    @app.get("/api/admin/songs/{song_id}/lyrics/search")
+    async def admin_search_song_lyrics(
+        song_id: int,
+        q: str | None = Query(default=None, max_length=200),
+        _: None = Depends(require_admin),
+    ) -> dict[str, Any]:
+        song = db.get_song(song_id)
+        if not song:
+            raise HTTPException(status_code=404, detail="未找到该点歌记录")
+        return await lyrics_service.search_candidates(song, query=q)
+
+    @app.get("/api/admin/songs/{song_id}/lyrics/preview")
+    async def admin_preview_song_lyrics(
+        song_id: int,
+        provider: str = Query(..., pattern="^(qq|netease|kugou|lrclib)$"),
+        candidate_id: str = Query(..., min_length=1, max_length=256),
+        _: None = Depends(require_admin),
+    ) -> dict[str, Any]:
+        song = db.get_song(song_id)
+        if not song:
+            raise HTTPException(status_code=404, detail="未找到该点歌记录")
+        dur = song.get("duration")
+        dur_ms = int(dur) * 1000 if isinstance(dur, (int, float)) and dur > 0 else None
+        preview = await lyrics_service.preview_candidate(
+            provider=provider,
+            candidate_id=candidate_id,
+            duration_ms=dur_ms,
+        )
+        if not preview:
+            raise HTTPException(status_code=404, detail="未能获取到该候选的歌词内容")
+        return {"preview": preview}
+
+    @app.post("/api/admin/songs/{song_id}/lyrics/auto")
+    async def admin_auto_match_lyrics(
+        song_id: int,
+        _: None = Depends(require_admin),
+    ) -> dict[str, Any]:
+        song = db.get_song(song_id)
+        if not song:
+            raise HTTPException(status_code=404, detail="未找到该点歌记录")
+        doc = await lyrics_service.auto_match_and_save(song, respect_manual_override=False)
+        return {"lyrics": doc}
+
+    @app.put("/api/admin/songs/{song_id}/lyrics")
+    async def admin_save_song_lyrics(
+        song_id: int,
+        payload: LyricsSaveRequest,
+        _: None = Depends(require_admin),
+    ) -> dict[str, Any]:
+        song = db.get_song(song_id)
+        if not song:
+            raise HTTPException(status_code=404, detail="未找到该点歌记录")
+
+        if payload.provider and payload.candidate_id:
+            doc = await lyrics_service.apply_candidate(
+                song,
+                provider=payload.provider,
+                candidate_id=payload.candidate_id,
+                title=payload.title,
+                artist=payload.artist,
+                duration_ms=payload.duration_ms,
+                offset_ms=payload.offset_ms,
+            )
+            if not doc:
+                raise HTTPException(status_code=404, detail="未能拉取或解析该候选歌词")
+            return {"lyrics": doc}
+
+        if payload.raw_text is not None or payload.raw_base64 is not None:
+            try:
+                doc = lyrics_service.import_raw_lyrics(
+                    song,
+                    raw_text=payload.raw_text,
+                    raw_base64=payload.raw_base64,
+                    filename=payload.filename,
+                    format_hint=payload.format_hint,
+                    offset_ms=payload.offset_ms,
+                )
+            except LyricsParseError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            return {"lyrics": doc}
+
+        raise HTTPException(status_code=422, detail="请指定词源候选或提供歌词文本/文件")
+
+    @app.patch("/api/admin/songs/{song_id}/lyrics/offset")
+    async def admin_update_lyrics_offset(
+        song_id: int,
+        payload: LyricsOffsetRequest,
+        _: None = Depends(require_admin),
+    ) -> dict[str, Any]:
+        song = db.get_song(song_id)
+        if not song:
+            raise HTTPException(status_code=404, detail="未找到该点歌记录")
+        try:
+            doc = lyrics_service.update_offset(song_id, payload.offset_ms)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"lyrics": doc}
+
+    @app.delete("/api/admin/songs/{song_id}/lyrics")
+    async def admin_delete_song_lyrics(
+        song_id: int,
+        _: None = Depends(require_admin),
+    ) -> dict[str, Any]:
+        song = db.get_song(song_id)
+        if not song:
+            raise HTTPException(status_code=404, detail="未找到该点歌记录")
+        lyrics_service.delete_lyrics(song_id)
+        return {"deleted": True, "song_id": song_id}
 
     @app.get("/api/admin/settings")
     async def get_admin_settings(_: None = Depends(require_admin)) -> dict[str, Any]:
@@ -468,6 +694,8 @@ def create_app() -> FastAPI:
             updates["public_preview"] = "true" if payload.public_preview else "false"
         if payload.allow_submissions is not None:
             updates["allow_submissions"] = "true" if payload.allow_submissions else "false"
+        if payload.auto_fetch_lyrics is not None:
+            updates["auto_fetch_lyrics"] = "true" if payload.auto_fetch_lyrics else "false"
 
         raw = db.update_settings(updates)
         formatted = _format_settings_payload(raw)

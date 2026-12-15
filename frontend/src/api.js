@@ -1,3 +1,4 @@
+import { t } from './i18n/index.js';
 import { notify, patchSongProgress, removeSongById, state, upsertSong } from './state.js';
 
 async function request(url, options = {}) {
@@ -18,7 +19,7 @@ async function request(url, options = {}) {
   }
 
   if (!response.ok) {
-    const errMsg = data?.detail || `请求失败（HTTP ${response.status}）`;
+    const errMsg = data?.detail || t('common.requestFailed', { status: response.status });
     const err = new Error(errMsg);
     err.status = response.status;
     err.data = data;
@@ -129,6 +130,18 @@ export async function retrySongApi(songId, format) {
   return res.song;
 }
 
+export async function updateAdminSongApi(songId, updates) {
+  const res = await request(`/api/admin/songs/${songId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(updates),
+  });
+  if (res.song) {
+    upsertSong(res.song);
+    notify('songs');
+  }
+  return res.song;
+}
+
 export async function deleteSongApi(songId, deleteFile = true) {
   await request(`/api/admin/songs/${songId}?delete_file=${deleteFile ? 'true' : 'false'}`, {
     method: 'DELETE',
@@ -154,6 +167,79 @@ export async function updateAdminSettingsApi(updates) {
   state.diagnostics = res.diagnostics;
   notify('settings');
   return res;
+}
+
+export async function fetchSongLyricsApi(songId) {
+  const res = await request(`/api/songs/${songId}/lyrics`);
+  return res?.lyrics || null;
+}
+
+export function searchAdminLyricsApi(songId, query = '') {
+  const qs = query ? `?q=${encodeURIComponent(query)}` : '';
+  return request(`/api/admin/songs/${songId}/lyrics/search${qs}`);
+}
+
+export function previewAdminLyricsApi(songId, provider, candidateId) {
+  const params = new URLSearchParams({
+    provider: String(provider || ''),
+    candidate_id: String(candidateId || ''),
+  });
+  return request(`/api/admin/songs/${songId}/lyrics/preview?${params.toString()}`);
+}
+
+function patchSongLyricsSummary(docOrSummary) {
+  const sid = Number(docOrSummary?.song_id);
+  if (!sid) return;
+  const target = state.songs.find((s) => s.id === sid);
+  if (!target) return;
+  target.lyrics_status = docOrSummary.lyrics_status ?? docOrSummary.status ?? 'none';
+  target.lyrics_source = docOrSummary.lyrics_source ?? docOrSummary.source ?? 'none';
+  target.lyrics_format = docOrSummary.lyrics_format ?? docOrSummary.format ?? 'none';
+  target.lyrics_is_synced = Boolean(docOrSummary.lyrics_is_synced ?? docOrSummary.is_synced);
+  target.lyrics_is_syllable = Boolean(docOrSummary.lyrics_is_syllable ?? docOrSummary.is_syllable);
+  notify('songs');
+}
+
+export async function autoMatchAdminLyricsApi(songId) {
+  const res = await request(`/api/admin/songs/${songId}/lyrics/auto`, { method: 'POST' });
+  if (res?.lyrics) {
+    patchSongLyricsSummary(res.lyrics);
+  }
+  return res?.lyrics || null;
+}
+
+export async function saveAdminLyricsApi(songId, payload) {
+  const res = await request(`/api/admin/songs/${songId}/lyrics`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+  if (res?.lyrics) {
+    patchSongLyricsSummary(res.lyrics);
+  }
+  return res?.lyrics || null;
+}
+
+export async function updateAdminLyricsOffsetApi(songId, offsetMs) {
+  const res = await request(`/api/admin/songs/${songId}/lyrics/offset`, {
+    method: 'PATCH',
+    body: JSON.stringify({ offset_ms: Math.round(Number(offsetMs || 0)) }),
+  });
+  if (res?.lyrics) {
+    patchSongLyricsSummary(res.lyrics);
+  }
+  return res?.lyrics || null;
+}
+
+export async function deleteAdminLyricsApi(songId) {
+  await request(`/api/admin/songs/${songId}/lyrics`, { method: 'DELETE' });
+  patchSongLyricsSummary({
+    song_id: songId,
+    lyrics_status: 'none',
+    lyrics_source: 'none',
+    lyrics_format: 'none',
+    lyrics_is_synced: false,
+    lyrics_is_syllable: false,
+  });
 }
 
 let activeEventSource = null;
@@ -237,6 +323,17 @@ export function connectEventStream() {
       if (payload.settings) {
         state.settings = payload.settings;
         notify('settings');
+      }
+    } catch {
+      // ignore
+    }
+  });
+
+  es.addEventListener('song_lyrics_updated', (event) => {
+    try {
+      const payload = JSON.parse(event.data);
+      if (payload?.song_id != null) {
+        patchSongLyricsSummary(payload);
       }
     } catch {
       // ignore

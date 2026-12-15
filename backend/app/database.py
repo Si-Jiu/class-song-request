@@ -14,9 +14,22 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "max_duration_sec": "600",
     "public_preview": "true",
     "allow_submissions": "true",
+    "auto_fetch_lyrics": "true",
 }
 
 ALL_STATUSES = ("pending", "queued", "downloading", "completed", "rejected", "failed")
+
+_SONG_SELECT_WITH_LYRICS = """
+    SELECT
+        sr.*,
+        COALESCE(sl.status, 'none') AS lyrics_status,
+        COALESCE(sl.source, 'none') AS lyrics_source,
+        COALESCE(sl.format, 'none') AS lyrics_format,
+        COALESCE(sl.is_synced, 0) AS lyrics_is_synced,
+        COALESCE(sl.is_syllable, 0) AS lyrics_is_syllable
+    FROM song_requests sr
+    LEFT JOIN song_lyrics sl ON sl.song_id = sr.id
+"""
 
 
 def utc_now_iso() -> str:
@@ -86,6 +99,24 @@ class Database:
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS song_lyrics (
+                    song_id INTEGER PRIMARY KEY,
+                    status TEXT NOT NULL DEFAULT 'none',
+                    source TEXT NOT NULL DEFAULT 'none',
+                    format TEXT NOT NULL DEFAULT 'none',
+                    is_synced INTEGER NOT NULL DEFAULT 0,
+                    is_syllable INTEGER NOT NULL DEFAULT 0,
+                    offset_ms INTEGER NOT NULL DEFAULT 0,
+                    matched_title TEXT NOT NULL DEFAULT '',
+                    matched_artist TEXT NOT NULL DEFAULT '',
+                    matched_duration_ms INTEGER,
+                    lyrics_json TEXT NOT NULL DEFAULT '{}',
+                    raw_lyrics TEXT NOT NULL DEFAULT '',
+                    manual_override INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (song_id) REFERENCES song_requests(id) ON DELETE CASCADE
+                );
                 """
             )
             for key, value in DEFAULT_SETTINGS.items():
@@ -99,7 +130,12 @@ class Database:
     def _row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
         if row is None:
             return None
-        return dict(row)
+        data = dict(row)
+        if "lyrics_is_synced" in data:
+            data["lyrics_is_synced"] = bool(data["lyrics_is_synced"])
+        if "lyrics_is_syllable" in data:
+            data["lyrics_is_syllable"] = bool(data["lyrics_is_syllable"])
+        return data
 
     def get_settings(self) -> dict[str, str]:
         with self._lock:
@@ -165,16 +201,17 @@ class Database:
             )
             conn.commit()
             row = conn.execute(
-                "SELECT * FROM song_requests WHERE id = ?",
+                f"{_SONG_SELECT_WITH_LYRICS} WHERE sr.id = ?",
                 (cursor.lastrowid,),
             ).fetchone()
-            assert row is not None
-            return dict(row)
+            res = self._row_to_dict(row)
+            assert res is not None
+            return res
 
     def get_song(self, song_id: int) -> dict[str, Any] | None:
         with self._lock:
             conn = self._get_conn()
-            row = conn.execute("SELECT * FROM song_requests WHERE id = ?", (song_id,)).fetchone()
+            row = conn.execute(f"{_SONG_SELECT_WITH_LYRICS} WHERE sr.id = ?", (song_id,)).fetchone()
             return self._row_to_dict(row)
 
     def find_active_duplicate(self, normalized_url: str) -> dict[str, Any] | None:
@@ -231,11 +268,23 @@ class Database:
             ).fetchone()
             total = int(total_row["cnt"]) if total_row else 0
 
+            where_clauses_sr: list[str] = []
+            for clause in where_clauses:
+                if clause.startswith("status IN"):
+                    where_clauses_sr.append(clause.replace("status IN", "sr.status IN"))
+                elif clause.startswith("(title LIKE"):
+                    where_clauses_sr.append(
+                        "(sr.title LIKE ? OR sr.artist LIKE ? OR sr.requester LIKE ? OR sr.message LIKE ? OR sr.platform LIKE ?)"
+                    )
+                else:
+                    where_clauses_sr.append(clause)
+            where_sql_sr = f"WHERE {' AND '.join(where_clauses_sr)}" if where_clauses_sr else ""
+
             rows = conn.execute(
                 f"""
-                SELECT * FROM song_requests
-                {where_sql}
-                ORDER BY id DESC
+                {_SONG_SELECT_WITH_LYRICS}
+                {where_sql_sr}
+                ORDER BY sr.id DESC
                 LIMIT ? OFFSET ?
                 """,
                 [*params, limit, offset],
@@ -255,7 +304,7 @@ class Database:
             counts["all"] = all_count
 
             return {
-                "items": [dict(r) for r in rows],
+                "items": [self._row_to_dict(r) for r in rows],
                 "total": total,
                 "counts": counts,
             }
@@ -270,6 +319,8 @@ class Database:
             "duration",
             "thumbnail",
             "platform",
+            "requester",
+            "message",
             "status",
             "format",
             "progress",
@@ -299,7 +350,7 @@ class Database:
                 values,
             )
             conn.commit()
-            row = conn.execute("SELECT * FROM song_requests WHERE id = ?", (song_id,)).fetchone()
+            row = conn.execute(f"{_SONG_SELECT_WITH_LYRICS} WHERE sr.id = ?", (song_id,)).fetchone()
             return self._row_to_dict(row)
 
     def delete_song(self, song_id: int) -> dict[str, Any] | None:
@@ -311,6 +362,72 @@ class Database:
             conn.execute("DELETE FROM song_requests WHERE id = ?", (song_id,))
             conn.commit()
             return dict(row)
+
+    def get_song_lyrics(self, song_id: int) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._get_conn()
+            row = conn.execute("SELECT * FROM song_lyrics WHERE song_id = ?", (song_id,)).fetchone()
+            return dict(row) if row is not None else None
+
+    def upsert_song_lyrics(self, song_id: int, **fields: Any) -> dict[str, Any]:
+        allowed = {
+            "status",
+            "source",
+            "format",
+            "is_synced",
+            "is_syllable",
+            "offset_ms",
+            "matched_title",
+            "matched_artist",
+            "matched_duration_ms",
+            "lyrics_json",
+            "raw_lyrics",
+            "manual_override",
+            "updated_at",
+        }
+        filtered = {k: v for k, v in fields.items() if k in allowed}
+        filtered.setdefault("updated_at", utc_now_iso())
+        columns = ["song_id", *filtered.keys()]
+        placeholders = ", ".join("?" for _ in columns)
+        updates = ", ".join(f"{col} = excluded.{col}" for col in filtered.keys())
+        values = [song_id, *filtered.values()]
+
+        with self._lock:
+            conn = self._get_conn()
+            conn.execute(
+                f"""
+                INSERT INTO song_lyrics ({", ".join(columns)})
+                VALUES ({placeholders})
+                ON CONFLICT(song_id) DO UPDATE SET {updates}
+                """,
+                values,
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM song_lyrics WHERE song_id = ?", (song_id,)).fetchone()
+            assert row is not None
+            return dict(row)
+
+    def update_song_lyrics_offset(
+        self, song_id: int, offset_ms: int, updated_at: str
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._get_conn()
+            cur = conn.execute(
+                "UPDATE song_lyrics SET offset_ms = ?, updated_at = ? WHERE song_id = ?",
+                (int(offset_ms), updated_at, song_id),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM song_lyrics WHERE song_id = ?", (song_id,)).fetchone()
+            return dict(row) if row is not None else None
+
+    def delete_song_lyrics(self, song_id: int) -> bool:
+        with self._lock:
+            conn = self._get_conn()
+            cur = conn.execute("DELETE FROM song_lyrics WHERE song_id = ?", (song_id,))
+            conn.commit()
+            return cur.rowcount > 0
 
     def recover_interrupted_downloads(self) -> list[int]:
         with self._lock:

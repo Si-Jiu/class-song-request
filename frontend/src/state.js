@@ -1,3 +1,5 @@
+import { t } from './i18n/index.js';
+
 const listeners = new Set();
 
 export const state = {
@@ -10,8 +12,8 @@ export const state = {
   usingDefaultPassword: false,
   sseStatus: 'connecting',
   settings: {
-    class_name: '班级点歌台',
-    announcement: '粘贴歌曲或视频链接即可点歌，IT 委员审核通过后将自动使用 yt-dlp 下载至班级曲库。',
+    class_name: t('app.defaultClassName'),
+    announcement: t('app.defaultAnnouncement'),
     default_format: 'mp3',
     audio_quality: '192',
     max_duration_sec: 600,
