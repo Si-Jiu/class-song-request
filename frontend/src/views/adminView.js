@@ -24,37 +24,6 @@ import {
 
 const KNOWN_PROVIDERS = new Set(['qq', 'netease', 'kugou', 'lrclib', 'upload']);
 
-function formatCookiesDiag(diag) {
-  if (!diag) return t('admin.diagLoading');
-  if (!diag.cookies_exists) return t('admin.diagCookiesOptional');
-  if (diag.cookies_valid === false) {
-    return t('admin.diagCookiesInvalid', {
-      reason: diag.cookies_error || t('admin.diagCookiesNoAuth'),
-    });
-  }
-  if (typeof diag.cookies_count !== 'number') {
-    return t('admin.diagCookiesActive');
-  }
-  const platforms = [];
-  if (diag.cookies_youtube_auth) platforms.push('YouTube');
-  if (diag.cookies_bilibili_auth) platforms.push('Bilibili');
-  return t('admin.diagCookiesDetail', {
-    count: diag.cookies_count,
-    platforms: platforms.length ? platforms.join(', ') : t('admin.diagCookiesNoAuth'),
-  });
-}
-
-function formatJsRuntimeDiag(diag) {
-  if (!diag) return t('admin.diagLoading');
-  if (diag.js_runtime_supported) {
-    return `${t('admin.diagReady')} (${diag.js_runtime})`;
-  }
-  if (diag.js_runtime && diag.js_runtime !== 'none') {
-    return t('admin.diagJsRuntimeUnsupported', { runtime: diag.js_runtime });
-  }
-  return t('admin.diagMissing');
-}
-
 export function mountAdminView(container, callbacks) {
   if (!state.isAdmin) {
     renderLoginView(container, callbacks);
@@ -645,12 +614,8 @@ function renderSettingsTab(body) {
           <div class="diag-val">${escapeHtml(diag ? (diag.ffmpeg_available ? t('admin.diagReady') : t('admin.diagMissing')) : t('admin.diagLoading'))}</div>
         </div>
         <div class="diag-item">
-          <div class="diag-key">${escapeHtml(t('admin.diagJsRuntime'))}</div>
-          <div class="diag-val">${escapeHtml(formatJsRuntimeDiag(diag))}</div>
-        </div>
-        <div class="diag-item">
           <div class="diag-key">${escapeHtml(t('admin.diagCookies'))}</div>
-          <div class="diag-val">${escapeHtml(formatCookiesDiag(diag))}</div>
+          <div class="diag-val">${escapeHtml(diag ? (diag.cookies_exists ? t('admin.diagCookiesActive') : t('admin.diagCookiesOptional')) : t('admin.diagLoading'))}</div>
         </div>
         <div class="diag-item">
           <div class="diag-key">${escapeHtml(t('admin.diagStorage'))}</div>

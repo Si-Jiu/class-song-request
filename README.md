@@ -77,7 +77,7 @@ git push origin v1.0.0
 
 - `./downloads/`：审核通过并自动下载完成后的歌曲文件目录（可直接从宿主机拷走或用班级播放器播放，也可在网页「已下载」页面直接试听或下载）。
 - `./data/`：SQLite 数据库与自动生成的签名密钥。
-- `./cookies/`：可选。若需下载 Bilibili 高画质、YouTube 会员/防风控视频，可将浏览器导出的 Netscape 格式 Cookie 保存为 `./cookies/cookies.txt`（同时兼容浏览器扩展导出的 JSON 格式；若未命名为 `cookies.txt`，目录中的 `*.txt`/`*.json` 也会自动识别）。针对 YouTube 防风控验证，建议在浏览器无痕/隐私窗口登录 YouTube、导出 Cookie 后立即关闭该无痕窗口（避免浏览器后台轮换导致 Cookie 失效），并可在管理后台「运行环境状态」中实时查看 Cookie 解析、YouTube/Bilibili 登录凭据及 JS 运行环境状态。
+- `./cookies/`：可选。若需下载 Bilibili 高画质、YouTube 会员/防风控视频，可将浏览器导出的 Netscape 格式 Cookie 保存为 `./cookies/cookies.txt`。
 
 ---
 
