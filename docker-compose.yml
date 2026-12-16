@@ -1,6 +1,9 @@
 services:
   backend:
-    image: ghcr.io/si-jiu/class-song-request/backend:${IMAGE_TAG:-latest}
+    # image: ghcr.io/si-jiu/class-song-request/backend:${IMAGE_TAG:-latest}
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
     container_name: class-jukebox-backend
     restart: unless-stopped
     environment:
@@ -26,7 +29,10 @@ services:
       start_period: 15s
 
   frontend:
-    image: ghcr.io/si-jiu/class-song-request/frontend:${IMAGE_TAG:-latest}
+    # image: ghcr.io/si-jiu/class-song-request/frontend:${IMAGE_TAG:-latest}
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
     container_name: class-jukebox-frontend
     restart: unless-stopped
     ports:
