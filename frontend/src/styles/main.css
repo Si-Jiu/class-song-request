@@ -158,6 +158,36 @@ body {
   }
 }
 
+.site-footer {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 0 20px 28px;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 16px;
+  font-size: 0.8125rem;
+  color: rgb(var(--mdui-color-on-surface-variant));
+}
+
+.site-footer a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.site-footer a:hover {
+  color: rgb(var(--mdui-color-primary));
+}
+
+@media (max-width: 599.98px) {
+  .site-footer {
+    padding: 0 14px 20px;
+  }
+}
+
 /* Typography & Page Header */
 .page-header {
   margin-bottom: 24px;

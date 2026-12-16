@@ -1056,8 +1056,29 @@ body,
 }
 
 .amll-popover-footer {
-  padding-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.amll-legal-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 12px;
+  font-size: 0.75rem;
+}
+
+.amll-legal-links a {
+  color: rgba(255, 255, 255, 0.62);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.amll-legal-links a:hover {
+  color: #ffffff;
 }
 
 .amll-full-width {

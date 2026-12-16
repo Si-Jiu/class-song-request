@@ -255,6 +255,18 @@ export default function TopBar({
             )}
           </div>
 
+          {/* Source Code (AGPL-3.0 Section 13) */}
+          <a
+            className="amll-icon-btn"
+            href="https://github.com/Si-Jiu/class-song-request"
+            target="_blank"
+            rel="noopener noreferrer"
+            title={t('footer.source')}
+            aria-label={t('footer.source')}
+          >
+            <span className="material-icons-outlined" aria-hidden="true">code</span>
+          </a>
+
           {/* Display & Effects Settings */}
           <button
             type="button"

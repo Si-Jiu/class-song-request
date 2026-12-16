@@ -446,4 +446,9 @@ export default {
   'shortcuts.fullscreen': '全螢幕顯示',
   'shortcuts.lyrics': '切換沉浸歌詞模式',
   'shortcuts.playlist': '展開 / 收起播放清單',
+
+  // Footer & License
+  'footer.source': '原始碼',
+  'footer.license': '授權條款 (AGPL-3.0-only)',
+  'footer.notices': '第三方元件聲明',
 };

@@ -446,4 +446,9 @@ export default {
   'shortcuts.fullscreen': 'Fullscreen',
   'shortcuts.lyrics': 'Toggle Immersive Lyrics',
   'shortcuts.playlist': 'Toggle Playlist Drawer',
+
+  // Footer & License
+  'footer.source': 'Source Code',
+  'footer.license': 'License (AGPL-3.0-only)',
+  'footer.notices': 'Third-Party Notices',
 };

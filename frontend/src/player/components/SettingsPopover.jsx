@@ -226,14 +226,29 @@ export default function SettingsPopover({
         </div>
       </div>
 
-      {downloadHref && (
-        <div className="amll-popover-footer">
+      <div className="amll-popover-footer">
+        {downloadHref && (
           <a className="amll-secondary-pill-btn amll-full-width" href={downloadHref} download>
             <span className="material-icons" aria-hidden="true">download</span>
             <span>{t('player.saveFileTooltip')}</span>
           </a>
+        )}
+        <div className="amll-legal-links">
+          <a
+            href="https://github.com/Si-Jiu/class-song-request"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {t('footer.source')}
+          </a>
+          <a href="/LICENSE.txt" target="_blank" rel="noopener noreferrer">
+            {t('footer.license')}
+          </a>
+          <a href="/THIRD_PARTY_NOTICES.txt" target="_blank" rel="noopener noreferrer">
+            {t('footer.notices')}
+          </a>
         </div>
-      )}
+      </div>
     </div>
   );
 }

@@ -5,7 +5,9 @@
 # to Python and adapted from WXRIW/Lyricify-Lyrics-Helper:
 #   - Lyricify.Lyrics.Helper/Decrypter/Qrc/DESHelper.cs
 #   - Lyricify.Lyrics.Helper/Decrypter/Qrc/Decrypter.cs
+#   - Copyright 2023 XY Wang, WXRIW
 #   - Source: https://github.com/WXRIW/Lyricify-Lyrics-Helper (Apache-2.0)
+#   - License copy: LICENSES/Apache-2.0.txt
 #   - KRC XOR key/decryption scheme also references Lyricify.Lyrics.Helper/Decrypter/Krc/.
 #
 # Key modifications made in this adaptation:

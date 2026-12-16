@@ -2,12 +2,14 @@
   "name": "class-song-request-frontend",
   "version": "1.0.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "dev:player": "PLAYER_DEV=1 vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "notices": "node scripts/generate-third-party-notices.mjs"
   },
   "dependencies": {
     "@applemusic-like-lyrics/core": "^0.7.2",

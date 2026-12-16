@@ -446,4 +446,9 @@ export default {
   'shortcuts.fullscreen': '全屏显示',
   'shortcuts.lyrics': '切换沉浸歌词模式',
   'shortcuts.playlist': '展开 / 收起播放列表',
+
+  // Footer & License
+  'footer.source': '源代码',
+  'footer.license': '许可证 (AGPL-3.0-only)',
+  'footer.notices': '第三方组件声明',
 };

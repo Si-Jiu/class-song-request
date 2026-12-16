@@ -122,7 +122,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
           labels: |
-            org.opencontainers.image.licenses=Apache-2.0
+            org.opencontainers.image.licenses=AGPL-3.0-only
 
       - name: Build and push multi-arch Docker image
         uses: docker/build-push-action@v6

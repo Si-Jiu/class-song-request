@@ -115,13 +115,16 @@ node --test frontend/tests/*.test.mjs
 
 本项目的歌词系统设计与核心组件实现参考并受益于以下优秀开源项目，在此深表感谢：
 
-- **[WXRIW/Lyricify-Lyrics-Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper)**（**Apache License 2.0**）
+- **[WXRIW/Lyricify-Lyrics-Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper)**（**Apache License 2.0**，Copyright 2023 XY Wang, WXRIW）
   - 特别感谢该项目在多平台逐字歌词领域的开源探索与清晰实现。本项目后端（[decrypters.py](backend/app/lyrics/decrypters.py)、[qqmusic.py](backend/app/lyrics/providers/qqmusic.py)、[parsers.py](backend/app/lyrics/parsers.py) 等）参考了其 QQ 音乐移动端搜索与 QRC 歌词获取接口调用方式，完整移植了其 QQ 音乐自定义 3DES（`Decrypter/Qrc/DESHelper.cs`）解密算法的 Python 实现，并参考了 QRC / KRC / YRC / TTML / Lyricify Syllable 多格式歌词的解析规范与视觉体验思路。
   - 同时一并致谢其上游致谢项目：**LyricParser**（MIT）与 **163MusicLyrics**（Apache-2.0）。
+- **[AMLL / Apple Music Like Lyrics](https://github.com/amll-dev/applemusic-like-lyrics)**（**AGPL-3.0-only**）
+  - 独立播放器前端使用其 `@applemusic-like-lyrics/core`、`@applemusic-like-lyrics/react` 与 `@applemusic-like-lyrics/react-full` 组件实现逐字歌词舞台、动态背景与播放器界面。
 
 | 项目 | 用途说明 | 开源许可证 |
 | --- | --- | --- |
 | [Lyricify-Lyrics-Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper) | QQ 音乐自定义 3DES 解密算法、多源搜索与歌词解析参考 | Apache-2.0 |
+| [AMLL / Apple Music Like Lyrics](https://github.com/amll-dev/applemusic-like-lyrics) | 播放器逐字歌词舞台、背景渲染与 React 组件 | AGPL-3.0-only |
 | [LRCLIB](https://github.com/tranxuanthang/lrclib) | 开放歌词数据源接口参考与服务接入 | MIT |
 | [MDUI](https://github.com/zdhxiong/mdui) | 前端 Material Design 3 / Material You 组件库 | MIT |
 | [Material Icons](https://marella.github.io/material-icons/demo/) | 界面图标字体资源 | Apache-2.0 |
@@ -135,4 +138,11 @@ node --test frontend/tests/*.test.mjs
 
 ## 开源许可说明（License）
 
-本项目在歌词解密与解析模块移植了基于 **Apache License 2.0** 协议开源的 [WXRIW/Lyricify-Lyrics-Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper) 代码，对外公开发布或分发时需遵守 Apache-2.0 的版权声明、许可副本附带与修改说明要求。
+本项目采用 **GNU Affero General Public License v3.0 only（AGPL-3.0-only）** 许可，Copyright (C) 2026 Si-Jiu。完整许可证文本见 [LICENSE](LICENSE)。
+
+- **项目源代码**：<https://github.com/Si-Jiu/class-song-request>
+- **第三方组件、修改说明与许可证**：见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+- **后端移植代码**：`decrypters.py`、`parsers.py`、`providers/qqmusic.py` 等文件移植并修改自 Apache-2.0 许可的 [WXRIW/Lyricify-Lyrics-Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper)（Copyright 2023 XY Wang, WXRIW），已按 Apache-2.0 要求保留来源、修改说明及许可证副本（见 [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt)）。
+- **前端第三方组件**：完整许可证与版权声明随 Web 构建产物一同分发，构建后可在 `/LICENSE.txt` 与 `/THIRD_PARTY_NOTICES.txt` 查看（源文件位于 [frontend/public/](frontend/public/)）。
+
+> 如你修改本项目后通过网络向用户提供服务，请遵守 AGPL-3.0 第 13 条的要求，在页面显著位置提供对应修改版本的源代码获取方式。
