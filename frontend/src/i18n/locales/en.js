@@ -418,6 +418,22 @@ export default {
   'player.newSongToast': 'New track added: "{title}"',
   'player.refreshFailed': 'Failed to refresh library',
   'player.loadLibraryFailed': 'Failed to load library: {message}',
+  'player.settingsTitle': 'Display & Effects',
+  'player.settingsAria': 'Display and Effects Settings',
+  'player.bgRendererLabel': 'Background Renderer',
+  'player.bgMesh': 'Mesh Gradient',
+  'player.bgIsolation': 'Isolation',
+  'player.bgTitanium': 'Titanium',
+  'player.bgCss': 'Solid Color',
+  'player.bgStaticMode': 'Static Background (Low GPU)',
+  'player.lyricBlurEffect': 'Lyrics Depth Blur',
+  'player.lyricSpringEffect': 'Spring Physics Scroll',
+  'player.lyricSizeLabel': 'Lyrics Font Size',
+  'player.lyricSizeSmall': 'Small',
+  'player.lyricSizeMedium': 'Medium',
+  'player.lyricSizeLarge': 'Large',
+  'player.videoExpandTooltip': 'Expand Video',
+  'player.videoCollapseTooltip': 'Restore Video',
 
   // Shortcuts Dialog
   'shortcuts.headline': 'Keyboard Shortcuts',
@@ -430,4 +446,9 @@ export default {
   'shortcuts.fullscreen': 'Fullscreen',
   'shortcuts.lyrics': 'Toggle Immersive Lyrics',
   'shortcuts.playlist': 'Toggle Playlist Drawer',
+
+  // Footer & License
+  'footer.source': 'Source Code',
+  'footer.license': 'License (AGPL-3.0-only)',
+  'footer.notices': 'Third-Party Notices',
 };

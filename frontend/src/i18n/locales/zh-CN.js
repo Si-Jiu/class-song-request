@@ -418,6 +418,22 @@ export default {
   'player.newSongToast': '新曲目已入库：《{title}》',
   'player.refreshFailed': '刷新曲库失败',
   'player.loadLibraryFailed': '加载曲库失败：{message}',
+  'player.settingsTitle': '显示与效果设置',
+  'player.settingsAria': '显示与效果设置',
+  'player.bgRendererLabel': '动态背景引擎',
+  'player.bgMesh': '网格渐变 (Mesh)',
+  'player.bgIsolation': '流光滤镜 (Isolation)',
+  'player.bgTitanium': '液态钛金 (Titanium)',
+  'player.bgCss': '纯色节能',
+  'player.bgStaticMode': '静态背景（省电模式）',
+  'player.lyricBlurEffect': '非当前行景深模糊',
+  'player.lyricSpringEffect': '物理弹簧滚动',
+  'player.lyricSizeLabel': '歌词字体大小',
+  'player.lyricSizeSmall': '小',
+  'player.lyricSizeMedium': '标准',
+  'player.lyricSizeLarge': '大',
+  'player.videoExpandTooltip': '放大视频画面',
+  'player.videoCollapseTooltip': '还原视频位置',
 
   // Shortcuts Dialog
   'shortcuts.headline': '键盘快捷键',
@@ -430,4 +446,9 @@ export default {
   'shortcuts.fullscreen': '全屏显示',
   'shortcuts.lyrics': '切换沉浸歌词模式',
   'shortcuts.playlist': '展开 / 收起播放列表',
+
+  // Footer & License
+  'footer.source': '源代码',
+  'footer.license': '许可证 (AGPL-3.0-only)',
+  'footer.notices': '第三方组件声明',
 };

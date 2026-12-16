@@ -3,7 +3,9 @@
 # KRC `<rel_start,dur,0>` tokens and `[language:]` JSON tracks, YRC `(start,dur,0)`,
 # Apple Music TTML extensions, and Lyricify Syllable `[flags]` alignment conventions)
 # reference WXRIW/Lyricify-Lyrics-Helper:
+#   - Copyright 2023 XY Wang, WXRIW
 #   - Source: https://github.com/WXRIW/Lyricify-Lyrics-Helper (Apache-2.0)
+#   - License copy: LICENSES/Apache-2.0.txt
 #   - Implemented in pure Python for this project's unified `ParsedLyrics` model.
 
 from __future__ import annotations

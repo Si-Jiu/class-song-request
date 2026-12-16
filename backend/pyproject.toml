@@ -1,3 +1,9 @@
+[project]
+name = "class-song-request-backend"
+version = "1.0.0"
+description = "Class Song Request backend service"
+license = { text = "AGPL-3.0-only" }
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]

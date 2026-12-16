@@ -4,7 +4,9 @@
 # QRC retrieval logic in this module are adapted from WXRIW/Lyricify-Lyrics-Helper:
 #   - Lyricify.Lyrics.Helper/Providers/Web/QQMusic/Api.cs
 #   - Lyricify.Lyrics.Helper/Searchers/QQMusicSearcher.cs
+#   - Copyright 2023 XY Wang, WXRIW
 #   - Source: https://github.com/WXRIW/Lyricify-Lyrics-Helper (Apache-2.0)
+#   - License copy: LICENSES/Apache-2.0.txt
 #
 # Key modifications made in this adaptation:
 #   - Implemented as an async Python `httpx` provider (`QQMusicProvider`).

@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 const isPlayerDev = process.env.PLAYER_DEV === '1';
@@ -21,7 +22,7 @@ function playerDevRewritePlugin() {
 }
 
 export default defineConfig({
-  plugins: [playerDevRewritePlugin()],
+  plugins: [react(), playerDevRewritePlugin()],
   server: {
     host: '0.0.0.0',
     port: isPlayerDev ? 5174 : 5173,
