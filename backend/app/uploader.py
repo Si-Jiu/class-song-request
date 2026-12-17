@@ -3,6 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import signal
+import tempfile
 from pathlib import Path
 
 from fastapi import UploadFile
@@ -25,6 +28,8 @@ ALLOWED_AUDIO_EXTENSIONS: set[str] = DIRECT_AUDIO_EXTENSIONS | {
 _VALID_QUALITIES = {"128", "192", "320"}
 _PROBE_TIMEOUT_SEC = 30.0
 _TRANSCODE_TIMEOUT_SEC = 600.0
+_MAX_STDERR_BYTES = 64 * 1024
+_PROTOCOL_WHITELIST = "file,pipe"
 
 
 class AudioUploadError(Exception):
@@ -63,25 +68,57 @@ async def save_upload_stream(upload: UploadFile, dest: Path, max_bytes: int) -> 
         raise
 
 
-async def _run_command(cmd: list[str], timeout: float) -> tuple[int, bytes, bytes]:
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-    except FileNotFoundError as exc:
-        raise AudioUploadError("服务器缺少 ffmpeg，无法处理音频", 500) from exc
-    try:
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except asyncio.TimeoutError as exc:
+async def _terminate_process(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is None:
         try:
-            proc.kill()
-        except ProcessLookupError:
-            pass
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+    try:
         await proc.wait()
-        raise AudioUploadError("音频处理超时", 422) from exc
-    return int(proc.returncode or 0), stdout, stderr
+    except (ProcessLookupError, OSError):
+        pass
+
+
+async def _run_command(
+    cmd: list[str],
+    timeout: float,
+    *,
+    capture_stdout: bool = True,
+) -> tuple[int, bytes, bytes]:
+    stderr_file = tempfile.TemporaryFile()
+    try:
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE if capture_stdout else asyncio.subprocess.DEVNULL,
+                stderr=stderr_file,
+                start_new_session=True,
+            )
+        except FileNotFoundError as exc:
+            raise AudioUploadError("服务器缺少 ffmpeg，无法处理音频", 500) from exc
+
+        try:
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except asyncio.TimeoutError as exc:
+            await _terminate_process(proc)
+            raise AudioUploadError("音频处理超时", 422) from exc
+        except BaseException:
+            await _terminate_process(proc)
+            raise
+
+        stderr_file.seek(0, os.SEEK_END)
+        size = stderr_file.tell()
+        stderr_file.seek(max(0, size - _MAX_STDERR_BYTES))
+        stderr = stderr_file.read()
+
+        return int(proc.returncode or 0), stdout or b"", stderr
+    finally:
+        stderr_file.close()
 
 
 async def probe_audio_duration(path: Path) -> int | None:
@@ -90,6 +127,8 @@ async def probe_audio_duration(path: Path) -> int | None:
             "ffprobe",
             "-v",
             "error",
+            "-protocol_whitelist",
+            _PROTOCOL_WHITELIST,
             "-select_streams",
             "a:0",
             "-read_intervals",
@@ -143,6 +182,8 @@ async def prepare_audio(source: Path, ext: str, audio_quality: str) -> tuple[Pat
         "-hide_banner",
         "-loglevel",
         "error",
+        "-protocol_whitelist",
+        _PROTOCOL_WHITELIST,
         "-i",
         str(source),
         "-vn",
@@ -155,7 +196,11 @@ async def prepare_audio(source: Path, ext: str, audio_quality: str) -> tuple[Pat
         str(destination),
     ]
     try:
-        returncode, _stdout, stderr = await _run_command(cmd, _TRANSCODE_TIMEOUT_SEC)
+        returncode, _stdout, stderr = await _run_command(
+            cmd,
+            _TRANSCODE_TIMEOUT_SEC,
+            capture_stdout=False,
+        )
     except BaseException:
         destination.unlink(missing_ok=True)
         raise
