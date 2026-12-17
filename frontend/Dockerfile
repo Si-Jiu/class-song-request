@@ -1,4 +1,8 @@
-FROM node:22-alpine AS builder
+# Build static assets on the build platform (native) instead of emulating the
+# target arch under QEMU, where Node/V8 and Rollup/esbuild native binaries can
+# crash with SIGILL ("qemu: uncaught target signal 4") when building arm64.
+# The Vite output is architecture-independent, so this is safe for multi-arch.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS builder
 
 WORKDIR /app
 COPY package.json package-lock.json ./
