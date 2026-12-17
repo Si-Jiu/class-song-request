@@ -549,7 +549,7 @@ subscribe((eventReason) => {
     } else if (state.activeTab === 'library') {
       renderLibraryList(viewContainer, viewCallbacks);
     } else if (state.activeTab === 'admin') {
-      if (state.adminTab === 'settings') {
+      if (state.adminTab === 'settings' || state.adminTab === 'upload') {
         renderAdminSummary(viewContainer);
       } else {
         renderAdminActiveSubTab(viewContainer, viewCallbacks);

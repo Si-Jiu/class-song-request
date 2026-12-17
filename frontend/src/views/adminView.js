@@ -8,9 +8,11 @@ import {
   logoutAdminApi,
   retrySongApi,
   updateAdminSettingsApi,
+  uploadSongApi,
 } from '../api.js';
 import { t } from '../i18n/index.js';
 import { state } from '../state.js';
+import { AUDIO_UPLOAD_ACCEPT, validateUploadForm } from '../uploadForm.js';
 import {
   bindCoverFallbacks,
   escapeHtml,
@@ -129,6 +131,9 @@ function renderDashboardShell(container, callbacks) {
       <mdui-tab value="manage" icon="playlist_play">
         ${escapeHtml(t('admin.tabManage'))}
       </mdui-tab>
+      <mdui-tab value="upload" icon="upload">
+        ${escapeHtml(t('admin.tabUpload'))}
+      </mdui-tab>
       <mdui-tab value="settings" icon="tune">
         ${escapeHtml(t('admin.tabSettings'))}
       </mdui-tab>
@@ -195,6 +200,8 @@ export function renderAdminActiveSubTab(container, callbacks) {
     renderPendingTab(body, callbacks);
   } else if (state.adminTab === 'manage') {
     renderManageTab(body, callbacks);
+  } else if (state.adminTab === 'upload') {
+    renderUploadTab(body);
   } else {
     renderSettingsTab(body);
   }
@@ -506,6 +513,161 @@ function renderManageTab(body, { onPlaySong, onOpenErrorDialog, onOpenLyricsDial
         snackbar({ message: err.message || t('admin.deleteFailed'), placement: 'top' });
       }
     });
+  });
+}
+
+function renderUploadTab(body) {
+  body.innerHTML = `
+    <mdui-card variant="outlined" class="settings-panel-card">
+      <form id="admin-upload-form" class="form-stack">
+        <div>
+          <h2 class="section-title" style="margin-bottom: 4px;">${escapeHtml(t('admin.uploadTitle'))}</h2>
+          <p class="page-subtitle" style="margin:0;">${escapeHtml(t('admin.uploadSubtitle'))}</p>
+        </div>
+
+        <div class="form-stack" style="gap:8px;">
+          <div>${escapeHtml(t('admin.uploadFileLabel'))}</div>
+          <input id="upload-file-input" type="file" accept="${escapeHtml(AUDIO_UPLOAD_ACCEPT)}" hidden />
+          <div class="upload-file-row">
+            <mdui-button id="upload-choose-file-btn" type="button" variant="outlined" icon="attach_file">
+              ${escapeHtml(t('admin.uploadChooseFile'))}
+            </mdui-button>
+            <span id="upload-file-name" class="upload-file-name">${escapeHtml(t('admin.uploadNoFile'))}</span>
+          </div>
+          <div class="supported-hint">${escapeHtml(t('admin.uploadFileHint', { maxMb: state.maxFilesizeMb }))}</div>
+        </div>
+
+        <mdui-text-field
+          id="upload-title"
+          variant="outlined"
+          label="${escapeHtml(t('admin.uploadTitleLabel'))}"
+          placeholder="${escapeHtml(t('admin.uploadTitlePlaceholder'))}"
+          maxlength="200"
+          required
+        ></mdui-text-field>
+
+        <div class="two-col-fields">
+          <mdui-text-field
+            id="upload-artist"
+            variant="outlined"
+            label="${escapeHtml(t('admin.uploadArtistLabel'))}"
+            placeholder="${escapeHtml(t('admin.uploadArtistPlaceholder'))}"
+            maxlength="120"
+          ></mdui-text-field>
+          <mdui-text-field
+            id="upload-requester"
+            variant="outlined"
+            label="${escapeHtml(t('admin.uploadRequesterLabel'))}"
+            placeholder="${escapeHtml(t('admin.uploadRequesterPlaceholder'))}"
+            maxlength="32"
+          ></mdui-text-field>
+        </div>
+
+        <mdui-text-field
+          id="upload-message"
+          variant="outlined"
+          label="${escapeHtml(t('admin.uploadMessageLabel'))}"
+          placeholder="${escapeHtml(t('admin.uploadMessagePlaceholder'))}"
+          maxlength="120"
+        ></mdui-text-field>
+
+        <div id="upload-progress-wrap" class="upload-progress-wrap" hidden>
+          <mdui-linear-progress id="upload-progress" max="100" value="0"></mdui-linear-progress>
+          <span id="upload-progress-text" class="upload-file-name"></span>
+        </div>
+
+        <div class="submit-row" style="justify-content: flex-end;">
+          <mdui-button id="upload-submit-btn" type="submit" variant="filled" icon="cloud_upload">
+            ${escapeHtml(t('admin.uploadSubmitBtn'))}
+          </mdui-button>
+        </div>
+      </form>
+    </mdui-card>
+  `;
+
+  const form = body.querySelector('#admin-upload-form');
+  const fileInput = body.querySelector('#upload-file-input');
+  const chooseBtn = body.querySelector('#upload-choose-file-btn');
+  const fileNameEl = body.querySelector('#upload-file-name');
+  const titleInput = body.querySelector('#upload-title');
+  const artistInput = body.querySelector('#upload-artist');
+  const requesterInput = body.querySelector('#upload-requester');
+  const messageInput = body.querySelector('#upload-message');
+  const progressWrap = body.querySelector('#upload-progress-wrap');
+  const progressEl = body.querySelector('#upload-progress');
+  const progressTextEl = body.querySelector('#upload-progress-text');
+  const submitBtn = body.querySelector('#upload-submit-btn');
+
+  let selectedFile = null;
+
+  chooseBtn.addEventListener('click', () => {
+    fileInput.click();
+  });
+
+  fileInput.addEventListener('change', () => {
+    selectedFile = fileInput.files?.[0] || null;
+    if (selectedFile) {
+      fileNameEl.textContent = `${selectedFile.name} · ${formatFileSize(selectedFile.size)}`;
+    } else {
+      fileNameEl.textContent = t('admin.uploadNoFile');
+    }
+  });
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const title = (titleInput.value || '').trim();
+    const validationError = validateUploadForm({
+      fileName: selectedFile?.name || '',
+      fileSize: selectedFile?.size || 0,
+      title,
+      maxSizeMb: state.maxFilesizeMb,
+    });
+    if (validationError) {
+      const validationKey =
+        validationError === 'fileRequired'
+          ? 'admin.uploadFileRequired'
+          : validationError === 'tooLarge'
+            ? 'admin.uploadTooLarge'
+            : 'admin.uploadTitleRequired';
+      const message =
+        validationError === 'tooLarge'
+          ? t(validationKey, { maxMb: state.maxFilesizeMb })
+          : t(validationKey);
+      snackbar({ message, placement: 'top' });
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append('file', selectedFile);
+    formData.append('title', title);
+    formData.append('artist', (artistInput.value || '').trim());
+    formData.append(
+      'requester',
+      (requesterInput.value || '').trim() || t('admin.uploadDefaultRequester'),
+    );
+    formData.append('message', (messageInput.value || '').trim());
+
+    submitBtn.loading = true;
+    submitBtn.disabled = true;
+    progressWrap.hidden = false;
+    progressEl.value = 0;
+    progressTextEl.textContent = t('admin.uploadProgress', { pct: 0 });
+    try {
+      const song = await uploadSongApi(formData, (pct) => {
+        progressEl.value = pct;
+        progressTextEl.textContent = t('admin.uploadProgress', { pct });
+      });
+      snackbar({
+        message: t('admin.uploadedToast', { title: song?.title || title }),
+        placement: 'top',
+      });
+      renderUploadTab(body);
+    } catch (err) {
+      snackbar({ message: err.message || t('admin.uploadFailed'), placement: 'top' });
+      submitBtn.loading = false;
+      submitBtn.disabled = false;
+      progressWrap.hidden = true;
+    }
   });
 }
 

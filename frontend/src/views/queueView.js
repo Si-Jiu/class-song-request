@@ -108,6 +108,7 @@ export function renderQueueList(container, { onPlaySong }) {
       const thumb = escapeHtml(song.thumbnail || FALLBACK_COVER);
       const isDownloading = song.status === 'downloading';
       const isQueued = song.status === 'queued';
+      const hasSourceUrl = /^https?:\/\//i.test(song.url || '');
 
       return `
         <mdui-card variant="outlined" class="song-card" data-song-card="${song.id}">
@@ -165,9 +166,11 @@ export function renderQueueList(container, { onPlaySong }) {
           ` : ''}
 
           <div class="song-actions-row">
-            <mdui-button variant="text" icon="open_in_new" href="${escapeHtml(song.url)}" target="_blank" rel="noopener noreferrer">
-              ${escapeHtml(t('queue.sourceLink'))}
-            </mdui-button>
+            ${hasSourceUrl ? `
+              <mdui-button variant="text" icon="open_in_new" href="${escapeHtml(song.url)}" target="_blank" rel="noopener noreferrer">
+                ${escapeHtml(t('queue.sourceLink'))}
+              </mdui-button>
+            ` : ''}
             ${song.status === 'completed' && canAccessFile ? `
               <mdui-button variant="tonal" icon="play_arrow" data-play-song-id="${song.id}">
                 ${escapeHtml(t('queue.preview'))}

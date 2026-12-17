@@ -369,6 +369,32 @@ body {
   color: rgb(var(--mdui-color-on-surface-variant));
 }
 
+.upload-file-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.upload-file-name {
+  font-size: var(--mdui-typescale-body-small-size);
+  color: rgb(var(--mdui-color-on-surface-variant));
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.upload-progress-wrap[hidden] {
+  display: none;
+}
+
 /* Filter Toolbar */
 .toolbar-row {
   display: flex;
