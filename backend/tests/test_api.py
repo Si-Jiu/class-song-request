@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import functools
 import http.server
+import io
 import re
 import socketserver
 import subprocess
 import threading
 import time
+import wave
 from pathlib import Path
 
 import pytest
@@ -614,3 +616,150 @@ def test_probe_opts_enable_js_runtimes_and_tolerate_no_formats(
     assert "deno" in captured_opts["js_runtimes"]
     assert "node" in captured_opts["js_runtimes"]
     assert captured_opts["ignore_no_formats_error"] is True
+
+
+def _make_wav_bytes(seconds: float = 1.0, sample_rate: int = 8000) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sample_rate)
+        w.writeframes(b"\x00\x00" * int(sample_rate * seconds))
+    return buf.getvalue()
+
+
+def _make_mp3_bytes(tmp_path: Path) -> bytes:
+    out = tmp_path / "fixture.mp3"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "192k",
+            str(out),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return out.read_bytes()
+
+
+def test_admin_upload_audio_mixed_pipeline_auth_and_cleanup(
+    isolated_env,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, download_dir = isolated_env
+    wav_bytes = _make_wav_bytes(1.0)
+
+    unauth = client.post(
+        "/api/admin/songs/upload",
+        data={"title": "未登录"},
+        files={"file": ("a.wav", wav_bytes, "audio/wav")},
+    )
+    assert unauth.status_code == 401
+
+    assert client.post("/api/admin/login", json={"password": "test-secret-pw"}).status_code == 200
+
+    lyric_calls: list[int] = []
+
+    async def fake_auto_match(song, respect_manual_override=True):
+        lyric_calls.append(song["id"])
+        return None
+
+    monkeypatch.setattr(client.app.state.lyrics, "auto_match_and_save", fake_auto_match)
+
+    res = client.post(
+        "/api/admin/songs/upload",
+        data={"title": "本地测试", "artist": "测试歌手", "requester": "管理员", "message": "hi"},
+        files={"file": ("测试.WAV", wav_bytes, "audio/wav")},
+    )
+    assert res.status_code == 201
+    song = res.json()["song"]
+    assert song["status"] == "completed"
+    assert song["format"] == "mp3"
+    assert song["platform"] == "本地上传"
+    assert song["url"].startswith("local://upload/")
+    assert song["file_name"] == f"{song['id']:04d}_本地测试.mp3"
+    assert song["duration"] == 1
+    file_path = download_dir / song["file_name"]
+    assert file_path.is_file()
+
+    file_res = client.get(f"/api/songs/{song['id']}/file")
+    assert file_res.status_code == 200
+    assert file_res.headers["content-type"].startswith("audio/mpeg")
+    assert len(file_res.content) > 0
+
+    for _ in range(40):
+        if song["id"] in lyric_calls:
+            break
+        time.sleep(0.05)
+    assert song["id"] in lyric_calls
+
+    mp3_bytes = _make_mp3_bytes(tmp_path)
+    res2 = client.post(
+        "/api/admin/songs/upload",
+        data={"title": "原样保存", "requester": "  "},
+        files={"file": ("原始 名称.mp3", mp3_bytes, "audio/mpeg")},
+    )
+    assert res2.status_code == 201
+    song2 = res2.json()["song"]
+    assert song2["format"] == "mp3"
+    assert song2["requester"] == "管理员"
+    assert (download_dir / song2["file_name"]).read_bytes() == mp3_bytes
+
+    res3 = client.post(
+        "/api/admin/songs/upload",
+        data={"title": "a/b:c"},
+        files={"file": ("x.mp3", mp3_bytes, "audio/mpeg")},
+    )
+    assert res3.status_code == 201
+    song3 = res3.json()["song"]
+    assert "/" not in song3["file_name"] and ":" not in song3["file_name"]
+    assert (download_dir / song3["file_name"]).is_file()
+
+    # 非法扩展名 / 伪装音频 / 空白标题 / 缺失标题
+    assert client.post(
+        "/api/admin/songs/upload",
+        data={"title": "x"},
+        files={"file": ("a.txt", b"hello", "text/plain")},
+    ).status_code == 400
+    assert client.post(
+        "/api/admin/songs/upload",
+        data={"title": "x"},
+        files={"file": ("a.flac", b"not audio data" * 50, "audio/flac")},
+    ).status_code == 422
+    assert client.post(
+        "/api/admin/songs/upload",
+        data={"title": "   "},
+        files={"file": ("ok.mp3", mp3_bytes, "audio/mpeg")},
+    ).status_code == 422
+    assert client.post(
+        "/api/admin/songs/upload",
+        files={"file": ("ok.mp3", mp3_bytes, "audio/mpeg")},
+    ).status_code == 422
+
+    count_before = client.get("/api/songs").json()["total"]
+    monkeypatch.setattr(cfg_module.config, "max_filesize_mb", 1)
+    big = client.post(
+        "/api/admin/songs/upload",
+        data={"title": "超大文件"},
+        files={"file": ("big.mp3", b"0" * (1024 * 1024 + 1), "audio/mpeg")},
+    )
+    assert big.status_code == 413
+    assert client.get("/api/songs").json()["total"] == count_before
+    assert not list(download_dir.glob(".upload_*"))
+
+    list_res = client.get("/api/songs", params={"q": "本地测试"})
+    assert any(item["id"] == song["id"] for item in list_res.json()["items"])
+    assert client.delete(f"/api/admin/songs/{song['id']}").status_code == 200
+    assert not file_path.exists()

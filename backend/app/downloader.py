@@ -293,6 +293,9 @@ class DownloadManager:
         self._bg_tasks.clear()
         self._active_or_queued.clear()
 
+    def notify_song_completed(self, song: dict[str, Any]) -> None:
+        self._spawn_completed_hook(song)
+
     def _spawn_completed_hook(self, song: dict[str, Any]) -> None:
         if not self._on_song_completed or self._stopping:
             return

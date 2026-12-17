@@ -3,13 +3,14 @@ from __future__ import annotations
 import mimetypes
 import shutil
 import time
+import uuid
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import yt_dlp
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
 
 from . import config as cfg_module
@@ -44,6 +45,13 @@ from .models import (
     SongUpdateRequest,
 )
 from .url_validator import URLValidationError, validate_media_url
+from .uploader import (
+    AudioUploadError,
+    prepare_audio,
+    probe_audio_duration,
+    save_upload_stream,
+    validate_audio_extension,
+)
 
 
 def _format_settings_payload(raw: dict[str, str]) -> dict[str, Any]:
@@ -381,6 +389,97 @@ def create_app() -> FastAPI:
             "authenticated": authenticated,
             "using_default_password": cfg_module.config.using_default_password if authenticated else False,
         }
+
+    @app.post("/api/admin/songs/upload", status_code=status.HTTP_201_CREATED)
+    async def upload_song(
+        file: UploadFile = File(...),
+        title: str = Form(...),
+        artist: str = Form(""),
+        requester: str = Form(""),
+        message: str = Form(""),
+        _: None = Depends(require_admin),
+    ) -> dict[str, Any]:
+        clean_title = (title or "").strip()
+        if not clean_title:
+            raise HTTPException(status_code=422, detail="曲目名称不能为空")
+        clean_title = clean_title[:200]
+        clean_artist = (artist or "").strip()[:120]
+        clean_requester = (requester or "").strip()[:32] or "管理员"
+        clean_message = (message or "").strip()[:120]
+
+        download_dir = cfg_module.config.download_dir
+        download_dir.mkdir(parents=True, exist_ok=True)
+        token = uuid.uuid4().hex
+        temp_original = download_dir / f".upload_{token}.orig"
+        temp_paths: list[Path] = [temp_original]
+        final_path: Path | None = None
+        created_id: int | None = None
+        try:
+            ext = validate_audio_extension(file.filename)
+            max_bytes = cfg_module.config.max_filesize_mb * 1024 * 1024
+            await save_upload_stream(file, temp_original, max_bytes)
+
+            settings = db.get_settings()
+            quality = settings.get("audio_quality") or "192"
+            if quality not in {"128", "192", "320"}:
+                quality = "192"
+
+            output_path, final_ext = await prepare_audio(temp_original, ext, quality)
+            if output_path != temp_original:
+                temp_paths.append(output_path)
+            duration = await probe_audio_duration(output_path)
+
+            created = db.create_song(
+                url=f"local://upload/{token}",
+                normalized_url=f"local://upload/{token}",
+                title=clean_title,
+                artist=clean_artist,
+                duration=duration,
+                thumbnail="",
+                platform="本地上传",
+                requester=clean_requester,
+                message=clean_message,
+                default_format=final_ext,
+            )
+            created_id = int(created["id"])
+            final_name = f"{created_id:04d}_{sanitize_filename_part(clean_title)}.{final_ext}"
+            final_path = download_dir / final_name
+            output_path.replace(final_path)
+            now = utc_now_iso()
+            completed = db.update_song(
+                created_id,
+                status="completed",
+                format=final_ext,
+                progress=100.0,
+                progress_text="上传完成",
+                file_name=final_name,
+                file_size=final_path.stat().st_size,
+                error_message="",
+                reviewed_at=now,
+                completed_at=now,
+            )
+            if completed is None:
+                raise HTTPException(status_code=500, detail="创建歌曲记录失败")
+            created_id = None
+            final_path = None
+            events.publish("song_created", {"song": completed})
+            downloader.notify_song_completed(completed)
+            return {"song": completed}
+        except AudioUploadError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        finally:
+            for path in temp_paths:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            if created_id is not None:
+                db.delete_song(created_id)
+            if final_path is not None:
+                try:
+                    final_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     @app.post("/api/admin/songs/{song_id}/approve")
     async def approve_song(
