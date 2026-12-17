@@ -5,14 +5,19 @@ LABEL org.opencontainers.image.licenses="AGPL-3.0-only" \
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    XDG_CACHE_HOME=/tmp/.cache \
+    DENO_DIR=/tmp/deno-cache
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
-    nodejs \
     curl \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+
+# yt-dlp needs a supported JS runtime (Deno >= 2.3.0 or Node >= 22) to solve
+# YouTube signature/n challenges. Debian's nodejs is too old, so ship Deno.
+COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 
 WORKDIR /app
 

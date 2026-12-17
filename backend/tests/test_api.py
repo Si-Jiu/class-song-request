@@ -577,3 +577,40 @@ def test_ytdlp_cookie_opt_does_not_modify_or_fail_on_readonly_cookies_file(
             assert len(list(ydl.cookiejar)) == 1
     finally:
         cookies_file.chmod(0o644)
+
+
+def test_probe_opts_enable_js_runtimes_and_tolerate_no_formats(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cookies_file = tmp_path / "cookies.txt"
+    cookies_file.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+    monkeypatch.setenv("COOKIES_FILE", str(cookies_file))
+    cfg_module.reload_config()
+
+    captured_opts: dict = {}
+
+    class FakeYoutubeDL:
+        def __init__(self, opts: dict) -> None:
+            captured_opts.update(opts)
+
+        def __enter__(self) -> "FakeYoutubeDL":
+            return self
+
+        def __exit__(self, *args) -> None:
+            pass
+
+        def extract_info(self, url: str, download: bool = True) -> dict:
+            return {"title": "Test Video", "duration": 177, "webpage_url": url}
+
+    monkeypatch.setattr(downloader_module.yt_dlp, "YoutubeDL", FakeYoutubeDL)
+
+    meta = downloader_module._extract_metadata_sync(
+        "https://www.youtube.com/watch?v=dHXC_ahjtEE"
+    )
+
+    assert meta["title"] == "Test Video"
+    assert meta["duration"] == 177
+    assert "deno" in captured_opts["js_runtimes"]
+    assert "node" in captured_opts["js_runtimes"]
+    assert captured_opts["ignore_no_formats_error"] is True

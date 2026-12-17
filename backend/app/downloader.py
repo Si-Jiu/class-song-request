@@ -93,15 +93,30 @@ def _cookie_opt() -> dict[str, Any]:
     return {}
 
 
+def _base_ytdlp_opts() -> dict[str, Any]:
+    """Shared yt-dlp options for cookies and JavaScript challenge solving.
+
+    yt-dlp only enables Deno by default, so a container with Node installed
+    still reports "JS runtimes: none" unless it is listed explicitly. Without
+    a JS runtime YouTube's signature/n challenge solving fails and only
+    storyboard formats are returned.
+    """
+    return {
+        "js_runtimes": {"deno": {}, "node": {}},
+        **_cookie_opt(),
+    }
+
+
 def _extract_metadata_sync(url: str) -> dict[str, Any]:
     ydl_opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
         "skip_download": True,
+        "ignore_no_formats_error": True,
         "socket_timeout": 15,
         "retries": 1,
-        **_cookie_opt(),
+        **_base_ytdlp_opts(),
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=False)
@@ -429,7 +444,7 @@ class DownloadManager:
                 "fragment_retries": 2,
                 "progress_hooks": [progress_hook],
                 "postprocessor_hooks": [pp_hook],
-                **_cookie_opt(),
+                **_base_ytdlp_opts(),
                 **_platform_download_opts(song["url"], song.get("platform") or ""),
             }
 
