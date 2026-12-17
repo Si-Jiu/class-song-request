@@ -12,7 +12,7 @@ import {
 } from '../api.js';
 import { t } from '../i18n/index.js';
 import { state } from '../state.js';
-import { AUDIO_UPLOAD_ACCEPT, validateUploadForm } from '../uploadForm.js';
+import { AUDIO_UPLOAD_ACCEPT, shouldRefreshUploadTab, validateUploadForm } from '../uploadForm.js';
 import {
   bindCoverFallbacks,
   escapeHtml,
@@ -661,12 +661,16 @@ function renderUploadTab(body) {
         message: t('admin.uploadedToast', { title: song?.title || title }),
         placement: 'top',
       });
-      renderUploadTab(body);
+      if (shouldRefreshUploadTab(state.adminTab, body.isConnected)) {
+        renderUploadTab(body);
+      }
     } catch (err) {
       snackbar({ message: err.message || t('admin.uploadFailed'), placement: 'top' });
-      submitBtn.loading = false;
-      submitBtn.disabled = false;
-      progressWrap.hidden = true;
+      if (shouldRefreshUploadTab(state.adminTab, body.isConnected)) {
+        submitBtn.loading = false;
+        submitBtn.disabled = false;
+        progressWrap.hidden = true;
+      }
     }
   });
 }

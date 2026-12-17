@@ -13,3 +13,7 @@ export function validateUploadForm({ fileName, fileSize, title, maxSizeMb }) {
   if (!String(title || '').trim()) return 'titleRequired';
   return null;
 }
+
+export function shouldRefreshUploadTab(activeAdminTab, isConnected) {
+  return activeAdminTab === 'upload' && Boolean(isConnected);
+}

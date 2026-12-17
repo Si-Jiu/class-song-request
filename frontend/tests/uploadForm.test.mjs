@@ -1,7 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { AUDIO_UPLOAD_ACCEPT, validateUploadForm } from '../src/uploadForm.js';
+import {
+  AUDIO_UPLOAD_ACCEPT,
+  shouldRefreshUploadTab,
+  validateUploadForm,
+} from '../src/uploadForm.js';
 
 describe('validateUploadForm', () => {
   const valid = { fileName: 'song.mp3', fileSize: 1024, title: '晴天', maxSizeMb: 150 };
@@ -32,5 +36,14 @@ describe('validateUploadForm', () => {
   it('exposes audio accept list including mp3 and flac', () => {
     assert.ok(AUDIO_UPLOAD_ACCEPT.includes('.mp3'));
     assert.ok(AUDIO_UPLOAD_ACCEPT.includes('.flac'));
+  });
+});
+
+describe('shouldRefreshUploadTab', () => {
+  it('refreshes only while the upload tab is active and its body is connected', () => {
+    assert.equal(shouldRefreshUploadTab('upload', true), true);
+    assert.equal(shouldRefreshUploadTab('manage', true), false);
+    assert.equal(shouldRefreshUploadTab('settings', true), false);
+    assert.equal(shouldRefreshUploadTab('upload', false), false);
   });
 });
