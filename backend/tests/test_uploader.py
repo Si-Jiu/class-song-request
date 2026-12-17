@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import subprocess
 import wave
 from pathlib import Path
 
@@ -80,6 +81,31 @@ def test_probe_audio_duration_reads_wav_and_rejects_non_audio(tmp_path: Path) ->
     bogus.write_bytes(b"not audio data" * 100)
     with pytest.raises(AudioUploadError) as exc:
         asyncio.run(probe_audio_duration(bogus))
+    assert exc.value.status_code == 422
+
+
+def test_probe_audio_duration_rejects_disallowed_container_format(tmp_path: Path) -> None:
+    disguised = tmp_path / "disguised.mka"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1",
+            "-c:a",
+            "flac",
+            str(disguised),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    with pytest.raises(AudioUploadError) as exc:
+        asyncio.run(probe_audio_duration(disguised))
     assert exc.value.status_code == 422
 
 

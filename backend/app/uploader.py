@@ -30,6 +30,22 @@ _PROBE_TIMEOUT_SEC = 30.0
 _TRANSCODE_TIMEOUT_SEC = 600.0
 _MAX_STDERR_BYTES = 64 * 1024
 _PROTOCOL_WHITELIST = "file,pipe"
+_ALLOWED_FORMAT_NAMES = {
+    "mp3",
+    "wav",
+    "flac",
+    "ogg",
+    "aac",
+    "mov",
+    "mp4",
+    "m4a",
+    "3gp",
+    "3g2",
+    "mj2",
+    "ape",
+    "asf",
+    "aiff",
+}
 
 
 class AudioUploadError(Exception):
@@ -134,7 +150,7 @@ async def probe_audio_duration(path: Path) -> int | None:
             "-read_intervals",
             "%+#1",
             "-show_entries",
-            "stream=codec_name:format=duration:packet=stream_index",
+            "stream=codec_name:format=format_name,duration:packet=stream_index",
             "-of",
             "json",
             str(path),
@@ -158,7 +174,16 @@ async def probe_audio_duration(path: Path) -> int | None:
     ):
         raise AudioUploadError("无法识别的音频文件", 422)
 
-    raw_duration = (data.get("format") or {}).get("duration")
+    format_info = data.get("format") or {}
+    format_names = {
+        name.strip()
+        for name in str(format_info.get("format_name") or "").split(",")
+        if name.strip()
+    }
+    if not format_names or not format_names.issubset(_ALLOWED_FORMAT_NAMES):
+        raise AudioUploadError("无法识别的音频文件", 422)
+
+    raw_duration = format_info.get("duration")
     try:
         duration = float(raw_duration)
     except (TypeError, ValueError):

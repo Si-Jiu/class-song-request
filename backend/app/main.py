@@ -11,7 +11,7 @@ from typing import Any
 
 import yt_dlp
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from . import config as cfg_module
 from .auth import (
@@ -150,6 +150,28 @@ def create_app() -> FastAPI:
     app.state.events = events
     app.state.downloader = downloader
     app.state.lyrics = lyrics_service
+
+    @app.middleware("http")
+    async def guard_upload_request(request: Request, call_next):
+        if request.method == "POST" and request.url.path == "/api/admin/songs/upload":
+            # Check auth before FastAPI parses/materializes the multipart body.
+            if not is_admin(request):
+                return JSONResponse(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    content={"detail": "需要管理员登录后才能执行此操作"},
+                )
+            content_length = request.headers.get("content-length")
+            if content_length:
+                try:
+                    declared_size = int(content_length)
+                except ValueError:
+                    declared_size = -1
+                if declared_size > cfg_module.config.max_filesize_mb * 1024 * 1024 + 64 * 1024:
+                    return JSONResponse(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        content={"detail": "文件超过大小限制"},
+                    )
+        return await call_next(request)
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
@@ -424,10 +446,11 @@ def create_app() -> FastAPI:
             if quality not in {"128", "192", "320"}:
                 quality = "192"
 
+            duration = await probe_audio_duration(temp_original)
+
             output_path, final_ext = await prepare_audio(temp_original, ext, quality)
             if output_path != temp_original:
                 temp_paths.append(output_path)
-            duration = await probe_audio_duration(output_path)
 
             created = db.create_song(
                 url=f"local://upload/{token}",

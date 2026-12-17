@@ -668,6 +668,13 @@ def test_admin_upload_audio_mixed_pipeline_auth_and_cleanup(
     )
     assert unauth.status_code == 401
 
+    unauth_malformed = client.post(
+        "/api/admin/songs/upload",
+        content=b"--x\r\nbroken",
+        headers={"content-type": "multipart/form-data; boundary=x"},
+    )
+    assert unauth_malformed.status_code == 401
+
     assert client.post("/api/admin/login", json={"password": "test-secret-pw"}).status_code == 200
 
     lyric_calls: list[int] = []
@@ -737,6 +744,30 @@ def test_admin_upload_audio_mixed_pipeline_auth_and_cleanup(
         "/api/admin/songs/upload",
         data={"title": "x"},
         files={"file": ("a.flac", b"not audio data" * 50, "audio/flac")},
+    ).status_code == 422
+    disguised_mka = tmp_path / "disguised.mka"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1",
+            "-c:a",
+            "flac",
+            str(disguised_mka),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    assert client.post(
+        "/api/admin/songs/upload",
+        data={"title": "容器伪装"},
+        files={"file": ("a.flac", disguised_mka.read_bytes(), "audio/flac")},
     ).status_code == 422
     assert client.post(
         "/api/admin/songs/upload",
