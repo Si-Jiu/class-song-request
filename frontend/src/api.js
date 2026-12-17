@@ -142,6 +142,44 @@ export async function updateAdminSongApi(songId, updates) {
   return res.song;
 }
 
+export function uploadSongApi(formData, onProgress = null) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/admin/songs/upload');
+    xhr.withCredentials = true;
+    xhr.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable && onProgress) {
+        onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+      }
+    });
+    xhr.addEventListener('load', () => {
+      let data = null;
+      try {
+        data = JSON.parse(xhr.responseText || 'null');
+      } catch {
+        data = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const song = data?.song;
+        if (song) {
+          upsertSong(song);
+          notify('songs');
+        }
+        resolve(song);
+        return;
+      }
+      const err = new Error(data?.detail || t('common.requestFailed', { status: xhr.status }));
+      err.status = xhr.status;
+      err.data = data;
+      reject(err);
+    });
+    xhr.addEventListener('error', () => {
+      reject(new Error(t('admin.uploadFailed')));
+    });
+    xhr.send(formData);
+  });
+}
+
 export async function deleteSongApi(songId, deleteFile = true) {
   await request(`/api/admin/songs/${songId}?delete_file=${deleteFile ? 'true' : 'false'}`, {
     method: 'DELETE',
