@@ -102,12 +102,15 @@ docker compose up -d
 
 ### 3. 运行测试
 ```bash
-# 后端测试（Docker 内）
-docker compose exec backend pytest -v
+# 后端测试（本地，需 Python 3.12+ 与 ffmpeg；pytest 已拆分至 requirements-dev.txt）
+pip install -r backend/requirements-dev.txt
+DATA_DIR=/tmp/csr-test-data DOWNLOAD_DIR=/tmp/csr-test-dl PYTHONPATH=backend pytest backend/tests -v
 
 # 前端单元测试
 node --test frontend/tests/*.test.mjs
 ```
+> 生产镜像不再内置 `pytest`。如需在容器内运行后端测试，请先执行：
+> `docker compose exec backend sh -c "pip install -r requirements-dev.txt && pytest -v"`
 
 ---
 

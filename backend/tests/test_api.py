@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from app import config as cfg_module
 from app import downloader as downloader_module
+from app import main as main_module
 from app.main import create_app
 
 
@@ -614,3 +615,343 @@ def test_probe_opts_enable_js_runtimes_and_tolerate_no_formats(
     assert "deno" in captured_opts["js_runtimes"]
     assert "node" in captured_opts["js_runtimes"]
     assert captured_opts["ignore_no_formats_error"] is True
+
+
+def test_sliding_window_rate_limiter_prunes_expired_and_caps_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [100.0]
+    monkeypatch.setattr(main_module.time, "monotonic", lambda: now[0])
+    limiter = main_module._SlidingWindowRateLimiter(max_requests=2, window_sec=10.0, max_keys=2)
+
+    assert limiter.consume("a") is True
+    assert limiter.consume("a") is True
+    assert limiter.consume("a") is False
+    assert limiter.consume("b") is True
+    now[0] = 105.0
+    assert limiter.consume("c") is True
+    assert len(limiter._hits) <= 2
+
+    now[0] = 116.0
+    assert limiter.consume("a") is True
+    assert len(limiter._hits) <= 2
+
+
+def test_spoofed_forwarded_for_cannot_bypass_rate_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_dir = tmp_path / "data"
+    download_dir = tmp_path / "downloads"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    download_dir.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("DOWNLOAD_DIR", str(download_dir))
+    monkeypatch.setenv("COOKIES_FILE", str(tmp_path / "cookies.txt"))
+    monkeypatch.setenv("ADMIN_PASSWORD", "rate-limit-pw")
+    monkeypatch.setenv("ADMIN_SECRET_KEY", "rate-limit-secret-key-0123456789abcdef")
+    monkeypatch.setenv("ALLOW_PRIVATE_URLS", "false")
+    monkeypatch.setenv("RATE_LIMIT_PER_10MIN", "2")
+
+    cfg_module.reload_config()
+    app = create_app()
+    with TestClient(app) as client:
+        for i in range(2):
+            res = client.post(
+                "/api/songs",
+                json={
+                    "url": f"https://www.youtube.com/watch?v=rateLimit{i:02d}",
+                    "title": f"Song {i}",
+                    "requester": "小明",
+                },
+                headers={"X-Forwarded-For": f"198.51.100.{i}, 203.0.113.7"},
+            )
+            assert res.status_code == 201
+
+        # Varying the client-controlled leading XFF entry must not reset the bucket;
+        # the rightmost entry (appended by the proxy) is the real client address.
+        blocked = client.post(
+            "/api/songs",
+            json={
+                "url": "https://www.youtube.com/watch?v=rateLimit99",
+                "title": "Blocked",
+                "requester": "小明",
+            },
+            headers={"X-Forwarded-For": "198.51.100.99, 203.0.113.7"},
+        )
+        assert blocked.status_code == 429
+
+        # X-Real-IP (overwritten by Nginx) takes precedence over X-Forwarded-For.
+        other = client.post(
+            "/api/songs",
+            json={
+                "url": "https://www.youtube.com/watch?v=rateLimit88",
+                "title": "Other IP",
+                "requester": "小明",
+            },
+            headers={
+                "X-Real-IP": "203.0.113.8",
+                "X-Forwarded-For": "198.51.100.1, 203.0.113.7",
+            },
+        )
+        assert other.status_code == 201
+
+
+def test_admin_login_failures_rate_limited_and_reset_on_success(isolated_env) -> None:
+    client, _, _ = isolated_env
+
+    for _ in range(9):
+        assert client.post("/api/admin/login", json={"password": "wrong"}).status_code == 401
+
+    # Successful login resets the failure counter for this IP.
+    ok = client.post("/api/admin/login", json={"password": "test-secret-pw"})
+    assert ok.status_code == 200
+
+    for _ in range(10):
+        assert client.post("/api/admin/login", json={"password": "wrong"}).status_code == 401
+
+    blocked = client.post("/api/admin/login", json={"password": "test-secret-pw"})
+    assert blocked.status_code == 429
+
+
+def test_database_transition_song_status_is_atomic_under_concurrency(tmp_path: Path) -> None:
+    from app.database import Database
+
+    db = Database(tmp_path / "atomic.db")
+    db.init_db()
+    try:
+        song = db.create_song(
+            url="https://www.youtube.com/watch?v=atomicTest",
+            normalized_url="https://youtube.com/watch?v=atomicTest",
+            title="Atomic",
+            requester="Tester",
+        )
+        results: list[dict | None] = []
+        barrier = threading.Barrier(2)
+
+        def worker() -> None:
+            barrier.wait()
+            results.append(
+                db.transition_song_status(song["id"], {"pending"}, status="queued")
+            )
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        assert sum(1 for r in results if r is not None) == 1
+        current = db.get_song(song["id"])
+        assert current is not None and current["status"] == "queued"
+    finally:
+        db.close()
+
+
+def test_delete_song_blocks_downloading_status_atomically(isolated_env) -> None:
+    client, _, _ = isolated_env
+    db = client.app.state.db
+
+    song = db.create_song(
+        url="https://www.youtube.com/watch?v=deleteRace",
+        normalized_url="https://youtube.com/watch?v=deleteRace",
+        title="Racing Delete",
+        requester="Tester",
+    )
+    db.update_song(song["id"], status="downloading")
+
+    assert db.delete_song(song["id"], disallowed_statuses=("downloading",)) is None
+    assert db.get_song(song["id"]) is not None
+
+    login = client.post("/api/admin/login", json={"password": "test-secret-pw"})
+    assert login.status_code == 200
+    res = client.delete(f"/api/admin/songs/{song['id']}")
+    assert res.status_code == 409
+    assert client.get(f"/api/songs/{song['id']}").status_code == 200
+
+
+def test_concurrent_approve_only_one_succeeds(isolated_env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, _, _ = isolated_env
+
+    async def _noop_enqueue(song_id: int) -> None:
+        return None
+
+    monkeypatch.setattr(client.app.state.downloader, "enqueue", _noop_enqueue)
+
+    create = client.post(
+        "/api/songs",
+        json={
+            "url": "https://www.youtube.com/watch?v=approveRace",
+            "title": "Approve Race",
+            "requester": "Tester",
+        },
+    )
+    assert create.status_code == 201
+    song_id = create.json()["song"]["id"]
+    assert client.post("/api/admin/login", json={"password": "test-secret-pw"}).status_code == 200
+
+    statuses: list[int] = []
+    barrier = threading.Barrier(2)
+
+    def worker() -> None:
+        barrier.wait()
+        res = client.post(f"/api/admin/songs/{song_id}/approve", json={"format": "mp3"})
+        statuses.append(res.status_code)
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert sorted(statuses) == [200, 409]
+
+
+def test_validate_media_url_async_runs_in_worker_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    from app import url_validator
+
+    main_thread = threading.get_ident()
+    seen_threads: list[int] = []
+
+    def fake_validate(raw_url: str, allow_private: bool = False):
+        seen_threads.append(threading.get_ident())
+        return (raw_url, raw_url, "Test")
+
+    monkeypatch.setattr(url_validator, "validate_media_url", fake_validate)
+
+    result = asyncio.run(
+        url_validator.validate_media_url_async("https://example.com/song", True)
+    )
+
+    assert result == ("https://example.com/song", "https://example.com/song", "Test")
+    assert seen_threads and seen_threads[0] != main_thread
+
+
+def test_submit_rejects_duration_over_max_duration_sec(isolated_env) -> None:
+    client, _, _ = isolated_env
+    assert client.post("/api/admin/login", json={"password": "test-secret-pw"}).status_code == 200
+    patch = client.patch("/api/admin/settings", json={"max_duration_sec": 100})
+    assert patch.status_code == 200
+
+    too_long = client.post(
+        "/api/songs",
+        json={
+            "url": "https://www.youtube.com/watch?v=durationTooLong",
+            "title": "Too Long",
+            "duration": 150,
+            "requester": "小明",
+        },
+    )
+    assert too_long.status_code == 422
+    assert "时长" in too_long.json()["detail"]
+
+    ok = client.post(
+        "/api/songs",
+        json={
+            "url": "https://www.youtube.com/watch?v=durationOk",
+            "title": "Just Right",
+            "duration": 90,
+            "requester": "小明",
+        },
+    )
+    assert ok.status_code == 201
+
+    # 0 disables the limit entirely
+    assert client.patch("/api/admin/settings", json={"max_duration_sec": 0}).status_code == 200
+    unlimited = client.post(
+        "/api/songs",
+        json={
+            "url": "https://www.youtube.com/watch?v=durationUnlimited",
+            "title": "Unlimited",
+            "duration": 5000,
+            "requester": "小明",
+        },
+    )
+    assert unlimited.status_code == 201
+
+
+def test_extract_metadata_reports_format_availability(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cookies_file = tmp_path / "cookies.txt"
+    cookies_file.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+    monkeypatch.setenv("COOKIES_FILE", str(cookies_file))
+    cfg_module.reload_config()
+
+    info_to_return: dict = {}
+
+    class FakeYoutubeDL:
+        def __init__(self, opts: dict) -> None:
+            pass
+
+        def __enter__(self) -> "FakeYoutubeDL":
+            return self
+
+        def __exit__(self, *args) -> None:
+            pass
+
+        def extract_info(self, url: str, download: bool = True) -> dict:
+            return dict(info_to_return, webpage_url=url)
+
+    monkeypatch.setattr(downloader_module.yt_dlp, "YoutubeDL", FakeYoutubeDL)
+
+    info_to_return = {"title": "Empty", "duration": 10, "formats": []}
+    empty_meta = downloader_module._extract_metadata_sync(
+        "https://www.youtube.com/watch?v=noFormats"
+    )
+    assert empty_meta["has_formats"] is False
+    assert empty_meta["format_count"] == 0
+
+    info_to_return = {"title": "Has", "duration": 10, "formats": [{"format_id": "1"}]}
+    present_meta = downloader_module._extract_metadata_sync(
+        "https://www.youtube.com/watch?v=hasFormats"
+    )
+    assert present_meta["has_formats"] is True
+    assert present_meta["format_count"] == 1
+
+    info_to_return = {"title": "Unknown", "duration": 10}
+    unknown_meta = downloader_module._extract_metadata_sync(
+        "https://www.youtube.com/watch?v=unknownFormats"
+    )
+    assert unknown_meta["has_formats"] is None
+
+
+def test_diagnostics_reports_js_runtime(isolated_env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, _, _ = isolated_env
+    assert client.post("/api/admin/login", json={"password": "test-secret-pw"}).status_code == 200
+
+    def fake_which(name: str):
+        if name == "deno":
+            return "/usr/local/bin/deno"
+        if name == "ffmpeg":
+            return "/usr/bin/ffmpeg"
+        return None
+
+    monkeypatch.setattr(main_module.shutil, "which", fake_which)
+    diag = client.get("/api/admin/settings").json()["diagnostics"]
+    assert diag["deno_available"] is True
+    assert diag["nodejs_available"] is False
+    assert diag["js_runtime"] == "deno"
+
+    def node_only_which(name: str):
+        if name == "node":
+            return "/usr/bin/node"
+        if name == "ffmpeg":
+            return "/usr/bin/ffmpeg"
+        return None
+
+    monkeypatch.setattr(main_module.shutil, "which", node_only_which)
+    diag_node = client.get("/api/admin/settings").json()["diagnostics"]
+    assert diag_node["deno_available"] is False
+    assert diag_node["js_runtime"] == "node"
+
+    def none_which(name: str):
+        return "/usr/bin/ffmpeg" if name == "ffmpeg" else None
+
+    monkeypatch.setattr(main_module.shutil, "which", none_which)
+    diag_none = client.get("/api/admin/settings").json()["diagnostics"]
+    assert diag_none["js_runtime"] == "none"

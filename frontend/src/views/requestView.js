@@ -8,6 +8,7 @@ import {
   FALLBACK_COVER,
   formatDuration,
   formatRelativeTime,
+  songCoverUrl,
   statusMeta,
 } from '../utils.js';
 
@@ -140,6 +141,7 @@ export function mountRequestView(container, { onNavigate }) {
     const dur = formatDuration(probedMeta.duration);
     const maxDur = Number(state.settings.max_duration_sec || 0);
     const overLimit = maxDur > 0 && probedMeta.duration && probedMeta.duration > maxDur;
+    const noFormats = probedMeta.has_formats === false || probedMeta.format_count === 0;
 
     previewContainer.classList.remove('hidden');
     previewContainer.innerHTML = `
@@ -164,6 +166,12 @@ export function mountRequestView(container, { onNavigate }) {
         <div class="duration-warning" style="margin-top:8px;">
           <mdui-icon name="info_outline"></mdui-icon>
           <span>${escapeHtml(t('request.probeOverLimit', { maxDuration: formatDuration(maxDur) }))}</span>
+        </div>
+      ` : ''}
+      ${noFormats ? `
+        <div class="duration-warning" style="margin-top:8px;" data-no-formats-warning>
+          <mdui-icon name="warning"></mdui-icon>
+          <span>${escapeHtml(t('request.probeNoFormatsWarning'))}</span>
         </div>
       ` : ''}
     `;
@@ -288,7 +296,7 @@ export function renderRequestRecentList(container) {
   listEl.innerHTML = recent
     .map((song) => {
       const meta = statusMeta(song);
-      const thumb = escapeHtml(song.thumbnail || FALLBACK_COVER);
+      const thumb = escapeHtml(songCoverUrl(song));
       const byline = t('common.requestedBy', { requester: song.requester });
       return `
         <div class="compact-song-row">

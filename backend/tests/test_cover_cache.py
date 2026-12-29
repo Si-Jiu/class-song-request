@@ -182,3 +182,55 @@ def test_cover_cache_blocks_svg_redirects_to_private_ip_and_oversized(tmp_path: 
         )
     )
     assert oversized_res is None
+
+
+def test_concurrent_cover_fetches_are_merged_and_write_without_race(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_dir = tmp_path / "cache-data"
+    upstream_calls = 0
+
+    class SlowTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, _request: httpx.Request) -> httpx.Response:
+            nonlocal upstream_calls
+            upstream_calls += 1
+            await asyncio.sleep(0.05)
+            return httpx.Response(
+                200,
+                headers={"content-type": "image/png"},
+                content=SAMPLE_PNG,
+            )
+
+    transport = SlowTransport()
+    real_async_client = cover_cache.httpx.AsyncClient
+
+    class InjectingClient(real_async_client):
+        def __init__(self, *args, **kwargs):
+            if kwargs.get("transport") is None:
+                kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(cover_cache.httpx, "AsyncClient", InjectingClient)
+
+    async def run():
+        return await asyncio.gather(
+            *[
+                cover_cache.get_or_fetch_cover(
+                    data_dir,
+                    7,
+                    "https://example.com/cover.png",
+                    allow_private=False,
+                )
+                for _ in range(5)
+            ]
+        )
+
+    results = asyncio.run(run())
+
+    assert all(result is not None for result in results)
+    assert all(result[0] == SAMPLE_PNG for result in results)
+    assert upstream_calls == 1
+    files = list((data_dir / "covers").glob("7_*.png"))
+    assert len(files) == 1
+    assert list((data_dir / "covers").glob(".tmp_*")) == []

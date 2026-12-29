@@ -33,7 +33,7 @@ import {
   DYNAMIC_COLOR_VALUE,
   initTheme,
 } from './theme.js';
-import { FALLBACK_COVER, formatDuration, statusMeta } from './utils.js';
+import { FALLBACK_COVER, formatDuration, songCoverUrl, statusMeta } from './utils.js';
 import { mountAdminView, renderAdminActiveSubTab, renderAdminSummary } from './views/adminView.js';
 import { initAdminLyricsDialog } from './views/adminLyricsDialog.js';
 import { mountLibraryView, renderLibraryList } from './views/libraryView.js';
@@ -211,7 +211,7 @@ function openPlaySong(song) {
   state.playerSong = song;
   activePreviewSong = song;
   syncMainDynamicColor(song);
-  playerCover.src = song.thumbnail || FALLBACK_COVER;
+  playerCover.src = songCoverUrl(song);
   playerCover.onerror = () => {
     if (playerCover.src !== FALLBACK_COVER) playerCover.src = FALLBACK_COVER;
   };

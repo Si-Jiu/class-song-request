@@ -17,7 +17,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # yt-dlp needs a supported JS runtime (Deno >= 2.3.0 or Node >= 22) to solve
 # YouTube signature/n challenges. Debian's nodejs is too old, so ship Deno.
-COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
+# Pin the version tag (no --platform=$BUILDPLATFORM) so the binary always
+# matches the target architecture and builds stay reproducible.
+COPY --from=denoland/deno:bin-2.9.10 /deno /usr/local/bin/deno
 
 WORKDIR /app
 

@@ -4,6 +4,11 @@ const FALLBACK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 1
 
 export const FALLBACK_COVER = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(FALLBACK_SVG)}`;
 
+export function songCoverUrl(song) {
+  if (!song || !song.id || !song.thumbnail) return FALLBACK_COVER;
+  return `/api/songs/${song.id}/cover`;
+}
+
 export function escapeHtml(value) {
   if (value === null || value === undefined) return '';
   return String(value)

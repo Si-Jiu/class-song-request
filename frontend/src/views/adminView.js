@@ -14,11 +14,11 @@ import { state } from '../state.js';
 import {
   bindCoverFallbacks,
   escapeHtml,
-  FALLBACK_COVER,
   formatDuration,
   formatFileSize,
   formatLabel,
   formatRelativeTime,
+  songCoverUrl,
   statusMeta,
 } from '../utils.js';
 
@@ -229,7 +229,7 @@ function renderPendingTab(body, { onOpenRejectDialog, onOpenEditDialog }) {
     <div class="song-list" id="admin-pending-list">
       ${pendingSongs.map((song) => {
         const dur = formatDuration(song.duration);
-        const thumb = escapeHtml(song.thumbnail || FALLBACK_COVER);
+        const thumb = escapeHtml(songCoverUrl(song));
         const selFmt = song.format || defaultFmt;
         return `
           <mdui-card variant="outlined" class="song-card" data-song-card="${song.id}">
@@ -360,7 +360,7 @@ function renderManageTab(body, { onPlaySong, onOpenErrorDialog, onOpenLyricsDial
     <div class="song-list" id="admin-manage-list">
       ${nonPending.map((song) => {
         const meta = statusMeta(song);
-        const thumb = escapeHtml(song.thumbnail || FALLBACK_COVER);
+        const thumb = escapeHtml(songCoverUrl(song));
         const dur = formatDuration(song.duration);
         const size = formatFileSize(song.file_size);
         const isQueued = song.status === 'queued';
@@ -612,6 +612,10 @@ function renderSettingsTab(body) {
         <div class="diag-item">
           <div class="diag-key">${escapeHtml(t('admin.diagFfmpeg'))}</div>
           <div class="diag-val">${escapeHtml(diag ? (diag.ffmpeg_available ? t('admin.diagReady') : t('admin.diagMissing')) : t('admin.diagLoading'))}</div>
+        </div>
+        <div class="diag-item">
+          <div class="diag-key">${escapeHtml(t('admin.diagJsRuntime'))}</div>
+          <div class="diag-val">${escapeHtml(diag ? (diag.deno_available ? t('admin.diagEnvDeno') : (diag.nodejs_available ? t('admin.diagEnvNode') : t('admin.diagMissing'))) : t('admin.diagLoading'))}</div>
         </div>
         <div class="diag-item">
           <div class="diag-key">${escapeHtml(t('admin.diagCookies'))}</div>

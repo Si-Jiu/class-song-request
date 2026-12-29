@@ -3,11 +3,11 @@ import { state } from '../state.js';
 import {
   bindCoverFallbacks,
   escapeHtml,
-  FALLBACK_COVER,
   formatDuration,
   formatFileSize,
   formatLabel,
   formatRelativeTime,
+  songCoverUrl,
 } from '../utils.js';
 
 export function mountLibraryView(container, { onNavigate, onPlaySong }) {
@@ -71,7 +71,7 @@ export function renderLibraryList(container, { onNavigate, onPlaySong }) {
 
   listEl.innerHTML = completed
     .map((song) => {
-      const thumb = escapeHtml(song.thumbnail || FALLBACK_COVER);
+      const thumb = escapeHtml(songCoverUrl(song));
       const dur = formatDuration(song.duration);
       const size = formatFileSize(song.file_size);
       const isVideo = (song.format || '').toLowerCase() === 'mp4';

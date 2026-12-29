@@ -150,12 +150,28 @@ def _extract_metadata_sync(url: str) -> dict[str, Any]:
 
         thumbnail = str(info.get("thumbnail") or "").strip()
         webpage_url = str(info.get("webpage_url") or url).strip()
+
+        # Distinguish "confirmed no formats" from "unknown" (e.g. extractor or
+        # test fixture that does not provide a `formats` list at all).
+        raw_formats = info.get("formats")
+        format_count: int | None = None
+        has_formats: bool | None = None
+        if isinstance(raw_formats, list):
+            format_count = len(raw_formats)
+            has_formats = format_count > 0
+        if info.get("_has_drm"):
+            has_formats = False
+            if format_count is None:
+                format_count = 0
+
         return {
             "title": title[:200],
             "artist": artist[:120],
             "duration": duration,
             "thumbnail": thumbnail[:2048],
             "webpage_url": webpage_url[:2048],
+            "has_formats": has_formats,
+            "format_count": format_count,
         }
 
 
@@ -377,20 +393,20 @@ class DownloadManager:
         last_emit_pct = -1.0
 
         def push_progress(pct: float, text: str) -> None:
+            # Runs on the yt-dlp worker thread: DB access is thread-safe, while
+            # only the lightweight in-memory broadcast hops back to the loop.
             fresh = self.db.get_song(song_id)
             if not fresh or fresh["status"] != "downloading":
                 return
             row = self.db.update_song(song_id, progress=round(pct, 1), progress_text=text)
             if row:
-                self.events.publish(
-                    "song_progress",
-                    {
-                        "id": song_id,
-                        "status": row["status"],
-                        "progress": row["progress"],
-                        "progress_text": row["progress_text"],
-                    },
-                )
+                payload = {
+                    "id": song_id,
+                    "status": row["status"],
+                    "progress": row["progress"],
+                    "progress_text": row["progress_text"],
+                }
+                loop.call_soon_threadsafe(self.events.publish, "song_progress", payload)
 
         def schedule_progress(pct: float, text: str, force: bool = False) -> None:
             nonlocal last_emit_ts, last_emit_pct
@@ -399,7 +415,7 @@ class DownloadManager:
                 return
             last_emit_ts = now
             last_emit_pct = pct
-            loop.call_soon_threadsafe(push_progress, pct, text)
+            push_progress(pct, text)
 
         def run_ytdlp() -> tuple[Path, dict[str, Any]]:
             captured_paths: list[str] = []

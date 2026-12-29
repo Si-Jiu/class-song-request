@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import socket
 from urllib.parse import urlsplit, urlunsplit
@@ -133,3 +134,8 @@ def validate_media_url(raw_url: str, allow_private: bool = False) -> tuple[str, 
     rebuilt_clean = urlunsplit((scheme, clean_netloc, parts.path, parts.query, ""))
     platform = detect_platform(hostname)
     return rebuilt_clean, normalized_url, platform
+
+
+async def validate_media_url_async(raw_url: str, allow_private: bool = False) -> tuple[str, str, str]:
+    """Async wrapper around `validate_media_url` that keeps DNS off the event loop."""
+    return await asyncio.to_thread(validate_media_url, raw_url, allow_private)

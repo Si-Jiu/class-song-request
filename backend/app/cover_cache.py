@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
+import secrets
 from pathlib import Path
 from urllib.parse import urljoin
 
 import httpx
 
-from .url_validator import URLValidationError, validate_media_url
+from .url_validator import URLValidationError, validate_media_url_async
+
+_inflight_fetches: dict[tuple[str, int, str], asyncio.Task[tuple[bytes, str] | None]] = {}
 
 MAX_COVER_BYTES = 5 * 1024 * 1024
 MAX_REDIRECTS = 3
@@ -72,30 +76,20 @@ def _read_existing_cache(root: Path, song_id: int, url_hash: str) -> tuple[bytes
     return None
 
 
-async def get_or_fetch_cover(
+async def _fetch_and_cache(
     data_dir: Path,
     song_id: int,
-    thumbnail_url: str,
-    *,
-    allow_private: bool = False,
-    transport: httpx.AsyncBaseTransport | None = None,
+    initial_url: str,
+    url_hash: str,
+    allow_private: bool,
+    transport: httpx.AsyncBaseTransport | None,
 ) -> tuple[bytes, str] | None:
-    """Validate, fetch, cache, and return `(bytes, mime_type)` for a song thumbnail URL."""
-    raw = (thumbnail_url or "").strip()
-    if not raw:
-        return None
-
-    try:
-        current_url, _, _ = validate_media_url(raw, allow_private=allow_private)
-    except URLValidationError:
-        return None
-
-    url_hash = hashlib.sha256(current_url.encode("utf-8")).hexdigest()[:12]
     root = covers_dir(data_dir)
     cached = _read_existing_cache(root, song_id, url_hash)
     if cached is not None:
         return cached
 
+    current_url = initial_url
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -119,7 +113,9 @@ async def get_or_fetch_cover(
                             return None
                         resolved = urljoin(current_url, location)
                         try:
-                            current_url, _, _ = validate_media_url(resolved, allow_private=allow_private)
+                            current_url, _, _ = await validate_media_url_async(
+                                resolved, allow_private=allow_private
+                            )
                         except URLValidationError:
                             return None
                         continue
@@ -160,11 +156,80 @@ async def get_or_fetch_cover(
                     root.mkdir(parents=True, exist_ok=True)
                     delete_cached_covers(data_dir, song_id)
                     target_path = root / f"{song_id}_{url_hash}.{ext}"
-                    tmp_path = root / f".tmp_{song_id}_{os.getpid()}_{url_hash}.{ext}"
-                    tmp_path.write_bytes(data)
-                    tmp_path.replace(target_path)
+                    tmp_path = root / f".tmp_{song_id}_{os.getpid()}_{secrets.token_hex(4)}.{ext}"
+                    try:
+                        tmp_path.write_bytes(data)
+                        tmp_path.replace(target_path)
+                    except OSError:
+                        try:
+                            tmp_path.unlink()
+                        except OSError:
+                            pass
+                        raise
                     return data, mime
             except httpx.HTTPError:
                 return None
 
     return None
+
+
+async def get_or_fetch_cover(
+    data_dir: Path,
+    song_id: int,
+    thumbnail_url: str,
+    *,
+    allow_private: bool = False,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[bytes, str] | None:
+    """Validate, fetch, cache, and return `(bytes, mime_type)` for a song thumbnail URL."""
+    raw = (thumbnail_url or "").strip()
+    if not raw:
+        return None
+
+    try:
+        current_url, _, _ = await validate_media_url_async(raw, allow_private=allow_private)
+    except URLValidationError:
+        return None
+
+    url_hash = hashlib.sha256(current_url.encode("utf-8")).hexdigest()[:12]
+    root = covers_dir(data_dir)
+    cached = _read_existing_cache(root, song_id, url_hash)
+    if cached is not None:
+        return cached
+
+    if transport is not None:
+        try:
+            return await _fetch_and_cache(
+                data_dir, song_id, current_url, url_hash, allow_private, transport
+            )
+        except Exception:
+            return None
+
+    # Coalesce concurrent fetches of the same cover (same data dir / song / URL)
+    # so N simultaneous requests result in a single upstream fetch and write.
+    key = (str(data_dir), song_id, url_hash)
+    inflight = _inflight_fetches.get(key)
+    if inflight is None:
+        async def _runner() -> tuple[bytes, str] | None:
+            try:
+                return await _fetch_and_cache(
+                    data_dir, song_id, current_url, url_hash, allow_private, None
+                )
+            except Exception:
+                return None
+
+        inflight = asyncio.ensure_future(_runner())
+        _inflight_fetches[key] = inflight
+
+        def _clear(task: asyncio.Task[tuple[bytes, str] | None]) -> None:
+            if _inflight_fetches.get(key) is task:
+                _inflight_fetches.pop(key, None)
+
+        inflight.add_done_callback(_clear)
+
+    try:
+        return await asyncio.shield(inflight)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        return None

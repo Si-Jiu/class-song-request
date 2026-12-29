@@ -3,11 +3,11 @@ import { state } from '../state.js';
 import {
   bindCoverFallbacks,
   escapeHtml,
-  FALLBACK_COVER,
   formatDuration,
   formatFileSize,
   formatLabel,
   formatRelativeTime,
+  songCoverUrl,
   statusMeta,
 } from '../utils.js';
 
@@ -105,7 +105,7 @@ export function renderQueueList(container, { onPlaySong }) {
       const meta = statusMeta(song);
       const dur = formatDuration(song.duration);
       const size = formatFileSize(song.file_size);
-      const thumb = escapeHtml(song.thumbnail || FALLBACK_COVER);
+      const thumb = escapeHtml(songCoverUrl(song));
       const isDownloading = song.status === 'downloading';
       const isQueued = song.status === 'queued';
 

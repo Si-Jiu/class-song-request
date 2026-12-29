@@ -19,6 +19,26 @@ DEFAULT_SETTINGS: dict[str, str] = {
 
 ALL_STATUSES = ("pending", "queued", "downloading", "completed", "rejected", "failed")
 
+_UPDATABLE_SONG_FIELDS = {
+    "title",
+    "artist",
+    "duration",
+    "thumbnail",
+    "platform",
+    "requester",
+    "message",
+    "status",
+    "format",
+    "progress",
+    "progress_text",
+    "file_name",
+    "file_size",
+    "reject_reason",
+    "error_message",
+    "reviewed_at",
+    "completed_at",
+}
+
 _SONG_SELECT_WITH_LYRICS = """
     SELECT
         sr.*,
@@ -313,29 +333,10 @@ class Database:
         if not fields:
             return self.get_song(song_id)
 
-        allowed = {
-            "title",
-            "artist",
-            "duration",
-            "thumbnail",
-            "platform",
-            "requester",
-            "message",
-            "status",
-            "format",
-            "progress",
-            "progress_text",
-            "file_name",
-            "file_size",
-            "reject_reason",
-            "error_message",
-            "reviewed_at",
-            "completed_at",
-        }
         assignments: list[str] = []
         values: list[Any] = []
         for key, value in fields.items():
-            if key in allowed:
+            if key in _UPDATABLE_SONG_FIELDS:
                 assignments.append(f"{key} = ?")
                 values.append(value)
 
@@ -353,13 +354,55 @@ class Database:
             row = conn.execute(f"{_SONG_SELECT_WITH_LYRICS} WHERE sr.id = ?", (song_id,)).fetchone()
             return self._row_to_dict(row)
 
-    def delete_song(self, song_id: int) -> dict[str, Any] | None:
+    def transition_song_status(
+        self,
+        song_id: int,
+        allowed_from: set[str],
+        **fields: Any,
+    ) -> dict[str, Any] | None:
+        """Atomically update a song only when its current status is in `allowed_from`."""
+        allowed_statuses = sorted(s for s in allowed_from if isinstance(s, str))
+        updates = {k: v for k, v in fields.items() if k in _UPDATABLE_SONG_FIELDS}
+        if not allowed_statuses or not updates:
+            return None
+
+        assignments = ", ".join(f"{key} = ?" for key in updates)
+        placeholders = ", ".join("?" for _ in allowed_statuses)
+        values = [*updates.values(), song_id, *allowed_statuses]
+
+        with self._lock:
+            conn = self._get_conn()
+            cur = conn.execute(
+                f"UPDATE song_requests SET {assignments} "
+                f"WHERE id = ? AND status IN ({placeholders})",
+                values,
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(f"{_SONG_SELECT_WITH_LYRICS} WHERE sr.id = ?", (song_id,)).fetchone()
+            return self._row_to_dict(row)
+
+    def delete_song(
+        self,
+        song_id: int,
+        disallowed_statuses: tuple[str, ...] = (),
+    ) -> dict[str, Any] | None:
         with self._lock:
             conn = self._get_conn()
             row = conn.execute("SELECT * FROM song_requests WHERE id = ?", (song_id,)).fetchone()
             if row is None:
                 return None
-            conn.execute("DELETE FROM song_requests WHERE id = ?", (song_id,))
+            if disallowed_statuses:
+                placeholders = ", ".join("?" for _ in disallowed_statuses)
+                cur = conn.execute(
+                    f"DELETE FROM song_requests WHERE id = ? AND status NOT IN ({placeholders})",
+                    (song_id, *disallowed_statuses),
+                )
+                if cur.rowcount == 0:
+                    return None
+            else:
+                conn.execute("DELETE FROM song_requests WHERE id = ?", (song_id,))
             conn.commit()
             return dict(row)
 

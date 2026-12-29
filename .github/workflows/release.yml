@@ -46,7 +46,9 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -62,7 +64,7 @@ jobs:
 
       - name: Install Python & frontend dependencies
         run: |
-          pip install -r backend/requirements.txt
+          pip install -r backend/requirements-dev.txt
           npm --prefix frontend ci
 
       - name: Run backend pytest suite

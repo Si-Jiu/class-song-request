@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import mimetypes
 import shutil
+import threading
 import time
-from collections import defaultdict
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -43,7 +44,7 @@ from .models import (
     SongCreateRequest,
     SongUpdateRequest,
 )
-from .url_validator import URLValidationError, validate_media_url
+from .url_validator import URLValidationError, validate_media_url_async
 
 
 def _format_settings_payload(raw: dict[str, str]) -> dict[str, Any]:
@@ -63,10 +64,89 @@ def _format_settings_payload(raw: dict[str, str]) -> dict[str, Any]:
     }
 
 
+_LOGIN_MAX_FAILURES = 10
+_LOGIN_WINDOW_SEC = 600.0
+_SUBMISSION_WINDOW_SEC = 600.0
+
+
+class _SlidingWindowRateLimiter:
+    """In-memory sliding-window limiter with lazy expiry and key-cap cleanup."""
+
+    def __init__(self, max_requests: int, window_sec: float, max_keys: int = 2048) -> None:
+        self.max_requests = max(1, int(max_requests))
+        self.window_sec = float(window_sec)
+        self.max_keys = max(1, int(max_keys))
+        self._hits: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def _prune_key(self, key: str, now: float) -> list[float]:
+        cutoff = now - self.window_sec
+        hits = [ts for ts in self._hits.get(key, ()) if ts > cutoff]
+        if hits:
+            self._hits[key] = hits
+        else:
+            self._hits.pop(key, None)
+        return hits
+
+    def _enforce_key_cap(self, now: float) -> None:
+        if len(self._hits) <= self.max_keys:
+            return
+        cutoff = now - self.window_sec
+        stale = [
+            key
+            for key, hits in self._hits.items()
+            if not hits or hits[-1] <= cutoff
+        ]
+        for key in stale:
+            self._hits.pop(key, None)
+        while len(self._hits) > self.max_keys:
+            oldest_key = min(
+                self._hits,
+                key=lambda k: self._hits[k][-1] if self._hits[k] else 0.0,
+            )
+            self._hits.pop(oldest_key, None)
+
+    def is_limited(self, key: str) -> bool:
+        with self._lock:
+            now = time.monotonic()
+            return len(self._prune_key(key, now)) >= self.max_requests
+
+    def record(self, key: str) -> None:
+        with self._lock:
+            now = time.monotonic()
+            hits = self._prune_key(key, now)
+            hits.append(now)
+            self._hits[key] = hits
+            self._enforce_key_cap(now)
+
+    def consume(self, key: str) -> bool:
+        with self._lock:
+            now = time.monotonic()
+            hits = self._prune_key(key, now)
+            if len(hits) >= self.max_requests:
+                return False
+            hits.append(now)
+            self._hits[key] = hits
+            self._enforce_key_cap(now)
+            return True
+
+    def reset(self, key: str) -> None:
+        with self._lock:
+            self._hits.pop(key, None)
+
+
 def _client_ip(request: Request) -> str:
+    # Nginx overwrites X-Real-IP with $remote_addr; trust it first. When only
+    # X-Forwarded-For is present, the rightmost entry is the one appended by
+    # the closest trusted proxy (leading entries may be attacker-controlled).
+    real_ip = request.headers.get("X-Real-IP", "").strip()
+    if real_ip:
+        return real_ip
     xff = request.headers.get("X-Forwarded-For", "").strip()
     if xff:
-        return xff.split(",")[0].strip()
+        last = xff.split(",")[-1].strip()
+        if last:
+            return last
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
@@ -100,10 +180,15 @@ def _collect_diagnostics() -> dict[str, Any]:
 
     cookies_file = cfg.cookies_file
     cookies_exists = cookies_file.exists() and cookies_file.is_file() and cookies_file.stat().st_size > 0
+    deno_available = bool(shutil.which("deno"))
+    nodejs_available = bool(shutil.which("node"))
+    js_runtime = "deno" if deno_available else ("node" if nodejs_available else "none")
     return {
         "yt_dlp_version": getattr(yt_dlp.version, "__version__", "unknown"),
         "ffmpeg_available": bool(shutil.which("ffmpeg")),
-        "nodejs_available": bool(shutil.which("node")),
+        "deno_available": deno_available,
+        "nodejs_available": nodejs_available,
+        "js_runtime": js_runtime,
         "cookies_exists": cookies_exists,
         "download_count": download_count,
         "download_total_bytes": download_total_bytes,
@@ -123,7 +208,10 @@ def create_app() -> FastAPI:
         await lyrics_service.auto_match_and_save(song, respect_manual_override=True)
 
     downloader = DownloadManager(db=db, events=events, on_song_completed=_on_song_completed)
-    rate_buckets: dict[str, list[float]] = defaultdict(list)
+    submission_limiter = _SlidingWindowRateLimiter(
+        cfg_module.config.rate_limit_per_10min, _SUBMISSION_WINDOW_SEC
+    )
+    login_limiter = _SlidingWindowRateLimiter(_LOGIN_MAX_FAILURES, _LOGIN_WINDOW_SEC)
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI):
@@ -165,7 +253,7 @@ def create_app() -> FastAPI:
     @app.post("/api/probe")
     async def probe_media(payload: ProbeRequest) -> dict[str, Any]:
         try:
-            clean_url, _, platform = validate_media_url(
+            clean_url, _, platform = await validate_media_url_async(
                 payload.url,
                 allow_private=cfg_module.config.allow_private_urls,
             )
@@ -202,17 +290,11 @@ def create_app() -> FastAPI:
 
         # Per-IP 10-minute rate limit
         ip = _client_ip(request)
-        now = time.monotonic()
-        window_start = now - 600.0
-        bucket = [ts for ts in rate_buckets[ip] if ts >= window_start]
-        if len(bucket) >= cfg_module.config.rate_limit_per_10min:
-            rate_buckets[ip] = bucket
+        if not submission_limiter.consume(ip):
             raise HTTPException(status_code=429, detail="提交过于频繁，请稍后再试")
-        bucket.append(now)
-        rate_buckets[ip] = bucket
 
         try:
-            clean_url, normalized_url, platform = validate_media_url(
+            clean_url, normalized_url, platform = await validate_media_url_async(
                 payload.url,
                 allow_private=cfg_module.config.allow_private_urls,
             )
@@ -249,6 +331,16 @@ def create_app() -> FastAPI:
                     thumbnail = meta.get("thumbnail") or ""
             except Exception:
                 title = fallback_title_from_url(clean_url)
+
+        try:
+            max_duration_sec = int(settings.get("max_duration_sec", "600"))
+        except (TypeError, ValueError):
+            max_duration_sec = 600
+        if max_duration_sec > 0 and duration is not None and duration > max_duration_sec:
+            raise HTTPException(
+                status_code=422,
+                detail=f"该曲目时长（{int(duration)} 秒）超过点歌时长上限（{max_duration_sec} 秒）",
+            )
 
         default_fmt = settings.get("default_format", "mp3")
         if default_fmt not in {"mp3", "m4a", "mp4"}:
@@ -351,9 +443,18 @@ def create_app() -> FastAPI:
         )
 
     @app.post("/api/admin/login")
-    async def admin_login(payload: AdminLoginRequest, response: Response) -> dict[str, Any]:
+    async def admin_login(
+        payload: AdminLoginRequest,
+        request: Request,
+        response: Response,
+    ) -> dict[str, Any]:
+        ip = _client_ip(request)
+        if login_limiter.is_limited(ip):
+            raise HTTPException(status_code=429, detail="登录尝试过于频繁，请稍后再试")
         if not verify_password(payload.password):
+            login_limiter.record(ip)
             raise HTTPException(status_code=401, detail="管理员密码不正确")
+        login_limiter.reset(ip)
 
         token = create_session_token()
         response.set_cookie(
@@ -391,16 +492,15 @@ def create_app() -> FastAPI:
         song = db.get_song(song_id)
         if not song:
             raise HTTPException(status_code=404, detail="未找到该点歌记录")
-        if song["status"] in {"queued", "downloading", "completed"}:
-            raise HTTPException(status_code=409, detail="该歌曲已处于排队、下载或完成状态")
 
         settings = db.get_settings()
         chosen_fmt = (payload.format if payload and payload.format else None) or song.get("format") or settings.get("default_format", "mp3")
         if chosen_fmt not in {"mp3", "m4a", "mp4"}:
             chosen_fmt = "mp3"
 
-        updated = db.update_song(
+        updated = db.transition_song_status(
             song_id,
+            {"pending", "rejected", "failed"},
             status="queued",
             format=chosen_fmt,
             progress=0.0,
@@ -409,6 +509,10 @@ def create_app() -> FastAPI:
             error_message="",
             reviewed_at=utc_now_iso(),
         )
+        if not updated:
+            if not db.get_song(song_id):
+                raise HTTPException(status_code=404, detail="未找到该点歌记录")
+            raise HTTPException(status_code=409, detail="该歌曲已处于排队、下载或完成状态")
         events.publish("song_updated", {"song": updated})
         await downloader.enqueue(song_id)
         return {"song": updated}
@@ -442,18 +546,21 @@ def create_app() -> FastAPI:
         song = db.get_song(song_id)
         if not song:
             raise HTTPException(status_code=404, detail="未找到该点歌记录")
-        if song["status"] in {"queued", "downloading"}:
-            raise HTTPException(status_code=409, detail="任务正在下载队列中，无法直接拒绝")
 
         reason = payload.reason or "管理员未通过该点歌请求"
-        updated = db.update_song(
+        updated = db.transition_song_status(
             song_id,
+            {"pending", "completed", "rejected", "failed"},
             status="rejected",
             progress=0.0,
             progress_text="",
             reject_reason=reason,
             reviewed_at=utc_now_iso(),
         )
+        if not updated:
+            if not db.get_song(song_id):
+                raise HTTPException(status_code=404, detail="未找到该点歌记录")
+            raise HTTPException(status_code=409, detail="任务正在下载队列中，无法直接拒绝")
         events.publish("song_updated", {"song": updated})
         return {"song": updated}
 
@@ -466,12 +573,11 @@ def create_app() -> FastAPI:
         song = db.get_song(song_id)
         if not song:
             raise HTTPException(status_code=404, detail="未找到该点歌记录")
-        if song["status"] not in {"failed", "rejected"}:
-            raise HTTPException(status_code=409, detail="仅支持重试下载失败或已拒绝的任务")
 
         chosen_fmt = (payload.format if payload and payload.format else None) or song.get("format") or "mp3"
-        updated = db.update_song(
+        updated = db.transition_song_status(
             song_id,
+            {"failed", "rejected"},
             status="queued",
             format=chosen_fmt,
             progress=0.0,
@@ -480,6 +586,10 @@ def create_app() -> FastAPI:
             error_message="",
             reviewed_at=utc_now_iso(),
         )
+        if not updated:
+            if not db.get_song(song_id):
+                raise HTTPException(status_code=404, detail="未找到该点歌记录")
+            raise HTTPException(status_code=409, detail="仅支持重试下载失败或已拒绝的任务")
         events.publish("song_updated", {"song": updated})
         await downloader.enqueue(song_id)
         return {"song": updated}
@@ -490,10 +600,10 @@ def create_app() -> FastAPI:
         delete_file: bool = Query(default=True),
         _: None = Depends(require_admin),
     ) -> dict[str, Any]:
-        song = db.get_song(song_id)
+        song = db.delete_song(song_id, disallowed_statuses=("downloading",))
         if not song:
-            raise HTTPException(status_code=404, detail="未找到该点歌记录")
-        if song["status"] == "downloading":
+            if not db.get_song(song_id):
+                raise HTTPException(status_code=404, detail="未找到该点歌记录")
             raise HTTPException(status_code=409, detail="歌曲正在下载中，请等待完成或失败后再删除")
 
         if delete_file and song.get("file_name"):
@@ -505,7 +615,6 @@ def create_app() -> FastAPI:
                 except OSError:
                     pass
 
-        db.delete_song(song_id)
         delete_cached_covers(cfg_module.config.data_dir, song_id)
         events.publish("song_deleted", {"id": song_id})
         return {"deleted": True, "id": song_id}
@@ -579,7 +688,8 @@ def create_app() -> FastAPI:
 
         if payload.raw_text is not None or payload.raw_base64 is not None:
             try:
-                doc = lyrics_service.import_raw_lyrics(
+                doc = await asyncio.to_thread(
+                    lyrics_service.import_raw_lyrics,
                     song,
                     raw_text=payload.raw_text,
                     raw_base64=payload.raw_base64,
