@@ -1036,3 +1036,51 @@ def test_database_read_connection_is_query_only_and_sees_writes(tmp_path: Path) 
     finally:
         db.close()
     assert db._read_conns == []
+
+
+def test_event_bus_publish_defers_worker_thread_publish_to_loop() -> None:
+    import asyncio
+
+    from app.events import EventBus
+
+    async def scenario() -> str:
+        bus = EventBus()
+        stream = bus.subscribe()
+        first = await stream.__anext__()
+        assert first.startswith("event: connected")
+
+        loop = asyncio.get_running_loop()
+        scheduled: list[tuple] = []
+        original = loop.call_soon_threadsafe
+
+        def spy(callback, *args, **kwargs):
+            scheduled.append((callback, args))
+            return original(callback, *args, **kwargs)
+
+        loop.call_soon_threadsafe = spy
+        await asyncio.to_thread(bus.publish, "song_lyrics_updated", {"song_id": 7})
+        assert scheduled, "publish from a worker thread must hop to the loop thread"
+        event = await asyncio.wait_for(stream.__anext__(), timeout=2.0)
+        await stream.aclose()
+        return event
+
+    event = asyncio.run(scenario())
+    assert "event: song_lyrics_updated" in event
+    assert '"song_id":7' in event
+
+
+def test_youtube_path_variants_normalize_to_same_watch_url() -> None:
+    from app.url_validator import validate_media_url
+
+    expected = "https://youtube.com/watch?v=dQw4w9WgXcQ"
+    for url in (
+        "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+        "https://www.youtube.com/embed/dQw4w9WgXcQ?si=abc",
+        "https://www.youtube.com/live/dQw4w9WgXcQ?feature=share",
+        "https://www.youtube.com/v/dQw4w9WgXcQ",
+        "https://m.youtube.com/shorts/dQw4w9WgXcQ",
+        "https://music.youtube.com/shorts/dQw4w9WgXcQ",
+    ):
+        _, normalized, platform = validate_media_url(url, allow_private=True)
+        assert normalized == expected, url
+        assert platform == "YouTube"

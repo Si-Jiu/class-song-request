@@ -26,6 +26,7 @@ _TRACKING_QUERY_KEYS = {
     "is_from_webapp",
 }
 _TRACKING_QUERY_PREFIXES = ("utm_", "share_")
+_YOUTUBE_ID_PATH_PREFIXES = {"shorts", "embed", "live", "v"}
 
 
 def _is_tracking_param(key: str) -> bool:
@@ -54,11 +55,18 @@ def _canonical_youtube_url(hostname: str, path: str, query: str) -> str | None:
     video_id = ""
     if host == "youtu.be":
         video_id = path.lstrip("/").split("/", 1)[0]
-    elif host in {"youtube.com", "m.youtube.com", "music.youtube.com"} and path.rstrip("/") == "/watch":
-        for key, value in parse_qsl(query, keep_blank_values=True):
-            if key == "v" and value:
-                video_id = value
-                break
+    elif host in {"youtube.com", "m.youtube.com", "music.youtube.com"}:
+        clean_path = path.rstrip("/")
+        if clean_path == "/watch":
+            for key, value in parse_qsl(query, keep_blank_values=True):
+                if key == "v" and value:
+                    video_id = value
+                    break
+        else:
+            segments = [segment for segment in clean_path.split("/") if segment]
+            if len(segments) >= 2 and segments[0].lower() in _YOUTUBE_ID_PATH_PREFIXES:
+                video_id = segments[1]
+    video_id = video_id.strip()
     if not video_id:
         return None
     return f"https://youtube.com/watch?{urlencode({'v': video_id})}"
