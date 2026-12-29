@@ -11,6 +11,7 @@ import {
 } from '../api.js';
 import { t } from '../i18n/index.js';
 import { state } from '../state.js';
+import { filterAdminTasks } from '../taskFilters.js';
 import {
   bindCoverFallbacks,
   escapeHtml,
@@ -192,8 +193,10 @@ export function renderAdminActiveSubTab(container, callbacks) {
   if (!body) return;
 
   if (state.adminTab === 'pending') {
+    state.adminSettingsDirty = false;
     renderPendingTab(body, callbacks);
   } else if (state.adminTab === 'manage') {
+    state.adminSettingsDirty = false;
     renderManageTab(body, callbacks);
   } else {
     renderSettingsTab(body);
@@ -223,6 +226,16 @@ function renderPendingTab(body, { onOpenRejectDialog, onOpenEditDialog }) {
     return;
   }
 
+  // Preserve each card's format dropdown selection across SSE-driven redraws.
+  const previousFormats = new Map();
+  body.querySelectorAll('[data-format-select]').forEach((el) => {
+    const sid = Number(el.getAttribute('data-format-select'));
+    const selected = el.value || el.getAttribute('value');
+    if (sid && selected) {
+      previousFormats.set(sid, selected);
+    }
+  });
+
   const defaultFmt = state.settings.default_format || 'mp3';
 
   body.innerHTML = `
@@ -230,7 +243,7 @@ function renderPendingTab(body, { onOpenRejectDialog, onOpenEditDialog }) {
       ${pendingSongs.map((song) => {
         const dur = formatDuration(song.duration);
         const thumb = escapeHtml(songCoverUrl(song));
-        const selFmt = song.format || defaultFmt;
+        const selFmt = previousFormats.get(song.id) || song.format || defaultFmt;
         return `
           <mdui-card variant="outlined" class="song-card" data-song-card="${song.id}">
             <div class="song-card-main">
@@ -343,7 +356,8 @@ function renderLyricsBadge(song) {
   return `<span class="lyrics-admin-badge is-found">${escapeHtml(kind)}${src ? ` · ${escapeHtml(src)}` : ''}</span>`;
 }
 
-function renderManageTab(body, { onPlaySong, onOpenErrorDialog, onOpenLyricsDialog, onOpenEditDialog }) {
+function renderManageTab(body, callbacks) {
+  const { onPlaySong, onOpenErrorDialog, onOpenLyricsDialog, onOpenEditDialog } = callbacks;
   const nonPending = state.songs.filter((s) => s.status !== 'pending');
 
   if (nonPending.length === 0) {
@@ -357,161 +371,223 @@ function renderManageTab(body, { onPlaySong, onOpenErrorDialog, onOpenLyricsDial
   }
 
   body.innerHTML = `
-    <div class="song-list" id="admin-manage-list">
-      ${nonPending.map((song) => {
-        const meta = statusMeta(song);
-        const thumb = escapeHtml(songCoverUrl(song));
-        const dur = formatDuration(song.duration);
-        const size = formatFileSize(song.file_size);
-        const isQueued = song.status === 'queued';
-        const isDownloading = song.status === 'downloading';
-
-        return `
-          <mdui-card variant="outlined" class="song-card" data-song-card="${song.id}">
-            <div class="song-card-main">
-              <div class="song-thumb-wrap">
-                <img class="song-thumb" src="${thumb}" alt="${escapeHtml(t('common.coverAlt'))}" referrerpolicy="no-referrer" data-cover-img />
-                ${dur ? `<span class="song-duration-tag">${escapeHtml(dur)}</span>` : ''}
-              </div>
-              <div class="song-info">
-                <div class="song-title-row">
-                  <h2 class="song-title">${escapeHtml(song.title)}</h2>
-                  <span class="status-pill ${meta.cssClass}" data-song-status-pill="${song.id}">
-                    <mdui-icon name="${meta.icon}"></mdui-icon>
-                    <span>${escapeHtml(meta.label)}</span>
-                  </span>
-                </div>
-                <div class="song-meta-line">
-                  <span class="platform-tag">${escapeHtml(song.platform || t('common.media'))}</span>
-                  <span>${escapeHtml(t('queue.requesterPrefix', { requester: song.requester }))}</span>
-                  <span>${escapeHtml(t('admin.formatPrefix', { format: formatLabel(song.format) }))}</span>
-                  ${size ? `<span>${escapeHtml(size)}</span>` : ''}
-                  <span>${escapeHtml(formatRelativeTime(song.created_at))}</span>
-                  ${renderLyricsBadge(song)}
-                </div>
-                ${song.message ? `<p class="song-message">“${escapeHtml(song.message)}”</p>` : ''}
-                ${song.reject_reason ? `
-                  <div class="song-reject-note">
-                    <mdui-icon name="info_outline"></mdui-icon>
-                    <span>${escapeHtml(t('admin.rejectReasonPrefix', { reason: song.reject_reason }))}</span>
-                  </div>
-                ` : ''}
-              </div>
-            </div>
-
-            ${(isQueued || isDownloading) ? `
-              <div class="progress-strip">
-                <div class="progress-caption">
-                  <span data-song-progress-text="${song.id}">${escapeHtml(song.progress_text || t('admin.processing'))}</span>
-                  <span>${escapeHtml(formatLabel(song.format))}</span>
-                </div>
-                ${isQueued
-                  ? `<mdui-linear-progress data-song-progress="${song.id}"></mdui-linear-progress>`
-                  : `<mdui-linear-progress data-song-progress="${song.id}" max="100" value="${Number(song.progress || 0)}"></mdui-linear-progress>`}
-              </div>
-            ` : ''}
-
-            <div class="song-actions-row">
-              ${song.status === 'completed' ? `
-                <mdui-button variant="tonal" icon="play_arrow" data-play-song-id="${song.id}">${escapeHtml(t('queue.preview'))}</mdui-button>
-                <mdui-button variant="tonal" icon="lyrics--outlined" data-lyrics-song-id="${song.id}">${escapeHtml(t('admin.lyricsManageBtn'))}</mdui-button>
-                <mdui-button variant="outlined" icon="download" href="/api/songs/${song.id}/file?download=1">${escapeHtml(t('common.download'))}</mdui-button>
-              ` : ''}
-              ${song.status === 'failed' && song.error_message ? `
-                <mdui-button variant="text" icon="bug_report" data-error-song-id="${song.id}">${escapeHtml(t('admin.viewErrorBtn'))}</mdui-button>
-              ` : ''}
-              ${(song.status === 'failed' || song.status === 'rejected') ? `
-                <mdui-button variant="tonal" icon="refresh" data-retry-song-id="${song.id}">${escapeHtml(t('admin.retryBtn'))}</mdui-button>
-              ` : ''}
-              <mdui-button variant="text" icon="edit--outlined" data-edit-song-id="${song.id}">${escapeHtml(t('admin.editBtn'))}</mdui-button>
-              <mdui-button
-                variant="text"
-                icon="delete_outline"
-                data-delete-song-id="${song.id}"
-                ${isDownloading ? 'disabled' : ''}
-              >
-                ${escapeHtml(t('admin.deleteBtn'))}
-              </mdui-button>
-            </div>
-          </mdui-card>
-        `;
-      }).join('')}
+    <div class="admin-task-toolbar" style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
+      <mdui-text-field
+        id="admin-task-search"
+        variant="outlined"
+        icon="search"
+        clearable
+        label="${escapeHtml(t('admin.manageSearchPlaceholder'))}"
+        value="${escapeHtml(state.adminTaskQuery || '')}"
+        style="flex:1; min-width:200px;"
+      ></mdui-text-field>
+      <mdui-select
+        id="admin-task-filter"
+        variant="outlined"
+        label="${escapeHtml(t('admin.manageFilterLabel'))}"
+        value="${escapeHtml(state.adminTaskFilter || 'all')}"
+        style="min-width:170px;"
+      >
+        <mdui-menu-item value="all">${escapeHtml(t('admin.manageFilterAll'))}</mdui-menu-item>
+        <mdui-menu-item value="active">${escapeHtml(t('admin.manageFilterActive'))}</mdui-menu-item>
+        <mdui-menu-item value="completed">${escapeHtml(t('admin.manageFilterCompleted'))}</mdui-menu-item>
+        <mdui-menu-item value="failed">${escapeHtml(t('admin.manageFilterFailed'))}</mdui-menu-item>
+        <mdui-menu-item value="rejected">${escapeHtml(t('admin.manageFilterRejected'))}</mdui-menu-item>
+        <mdui-menu-item value="missing_lyrics">${escapeHtml(t('admin.manageFilterMissingLyrics'))}</mdui-menu-item>
+      </mdui-select>
     </div>
+    <div id="admin-manage-list-wrap"></div>
   `;
 
-  bindCoverFallbacks(body);
-  bindEditSongButtons(body, onOpenEditDialog);
+  const listWrap = body.querySelector('#admin-manage-list-wrap');
+  const searchInput = body.querySelector('#admin-task-search');
+  const filterSelect = body.querySelector('#admin-task-filter');
 
-  body.querySelectorAll('[data-play-song-id]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = Number(btn.dataset.playSongId);
-      const song = state.songs.find((s) => s.id === id);
-      if (song) onPlaySong(song);
+  function renderList() {
+    const filtered = filterAdminTasks(state.songs, {
+      query: state.adminTaskQuery,
+      filter: state.adminTaskFilter,
     });
+
+    if (filtered.length === 0) {
+      listWrap.innerHTML = `
+        <div class="empty-state">
+          <mdui-icon name="search_off"></mdui-icon>
+          <p>${escapeHtml(t('admin.noMatchingTasks'))}</p>
+        </div>
+      `;
+      return;
+    }
+
+    listWrap.innerHTML = `
+      <div class="song-list" id="admin-manage-list">
+        ${filtered.map((song) => {
+          const meta = statusMeta(song);
+          const thumb = escapeHtml(songCoverUrl(song));
+          const dur = formatDuration(song.duration);
+          const size = formatFileSize(song.file_size);
+          const isQueued = song.status === 'queued';
+          const isDownloading = song.status === 'downloading';
+
+          return `
+            <mdui-card variant="outlined" class="song-card" data-song-card="${song.id}">
+              <div class="song-card-main">
+                <div class="song-thumb-wrap">
+                  <img class="song-thumb" src="${thumb}" alt="${escapeHtml(t('common.coverAlt'))}" referrerpolicy="no-referrer" data-cover-img />
+                  ${dur ? `<span class="song-duration-tag">${escapeHtml(dur)}</span>` : ''}
+                </div>
+                <div class="song-info">
+                  <div class="song-title-row">
+                    <h2 class="song-title">${escapeHtml(song.title)}</h2>
+                    <span class="status-pill ${meta.cssClass}" data-song-status-pill="${song.id}">
+                      <mdui-icon name="${meta.icon}"></mdui-icon>
+                      <span>${escapeHtml(meta.label)}</span>
+                    </span>
+                  </div>
+                  <div class="song-meta-line">
+                    <span class="platform-tag">${escapeHtml(song.platform || t('common.media'))}</span>
+                    <span>${escapeHtml(t('queue.requesterPrefix', { requester: song.requester }))}</span>
+                    <span>${escapeHtml(t('admin.formatPrefix', { format: formatLabel(song.format) }))}</span>
+                    ${size ? `<span>${escapeHtml(size)}</span>` : ''}
+                    <span>${escapeHtml(formatRelativeTime(song.created_at))}</span>
+                    ${renderLyricsBadge(song)}
+                  </div>
+                  ${song.message ? `<p class="song-message">“${escapeHtml(song.message)}”</p>` : ''}
+                  ${song.reject_reason ? `
+                    <div class="song-reject-note">
+                      <mdui-icon name="info_outline"></mdui-icon>
+                      <span>${escapeHtml(t('admin.rejectReasonPrefix', { reason: song.reject_reason }))}</span>
+                    </div>
+                  ` : ''}
+                </div>
+              </div>
+
+              ${(isQueued || isDownloading) ? `
+                <div class="progress-strip">
+                  <div class="progress-caption">
+                    <span data-song-progress-text="${song.id}">${escapeHtml(song.progress_text || t('admin.processing'))}</span>
+                    <span>${escapeHtml(formatLabel(song.format))}</span>
+                  </div>
+                  ${isQueued
+                    ? `<mdui-linear-progress data-song-progress="${song.id}"></mdui-linear-progress>`
+                    : `<mdui-linear-progress data-song-progress="${song.id}" max="100" value="${Number(song.progress || 0)}"></mdui-linear-progress>`}
+                </div>
+              ` : ''}
+
+              <div class="song-actions-row">
+                ${song.status === 'completed' ? `
+                  <mdui-button variant="tonal" icon="play_arrow" data-play-song-id="${song.id}">${escapeHtml(t('queue.preview'))}</mdui-button>
+                  <mdui-button variant="tonal" icon="lyrics--outlined" data-lyrics-song-id="${song.id}">${escapeHtml(t('admin.lyricsManageBtn'))}</mdui-button>
+                  <mdui-button variant="outlined" icon="download" href="/api/songs/${song.id}/file?download=1">${escapeHtml(t('common.download'))}</mdui-button>
+                ` : ''}
+                ${song.status === 'failed' && song.error_message ? `
+                  <mdui-button variant="text" icon="bug_report" data-error-song-id="${song.id}">${escapeHtml(t('admin.viewErrorBtn'))}</mdui-button>
+                ` : ''}
+                ${(song.status === 'failed' || song.status === 'rejected') ? `
+                  <mdui-button variant="tonal" icon="refresh" data-retry-song-id="${song.id}">${escapeHtml(t('admin.retryBtn'))}</mdui-button>
+                ` : ''}
+                <mdui-button variant="text" icon="edit--outlined" data-edit-song-id="${song.id}">${escapeHtml(t('admin.editBtn'))}</mdui-button>
+                <mdui-button
+                  variant="text"
+                  icon="delete_outline"
+                  data-delete-song-id="${song.id}"
+                  ${isDownloading ? 'disabled' : ''}
+                >
+                  ${escapeHtml(t('admin.deleteBtn'))}
+                </mdui-button>
+              </div>
+            </mdui-card>
+          `;
+        }).join('')}
+      </div>
+    `;
+
+    bindCoverFallbacks(listWrap);
+    bindEditSongButtons(listWrap, onOpenEditDialog);
+
+    listWrap.querySelectorAll('[data-play-song-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = Number(btn.dataset.playSongId);
+        const song = state.songs.find((s) => s.id === id);
+        if (song) onPlaySong(song);
+      });
+    });
+
+    listWrap.querySelectorAll('[data-lyrics-song-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = Number(btn.dataset.lyricsSongId);
+        const song = state.songs.find((s) => s.id === id);
+        if (song) onOpenLyricsDialog?.(song);
+      });
+    });
+
+    listWrap.querySelectorAll('[data-error-song-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = Number(btn.dataset.errorSongId);
+        const song = state.songs.find((s) => s.id === id);
+        if (song) onOpenErrorDialog(song);
+      });
+    });
+
+    listWrap.querySelectorAll('[data-retry-song-id]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.dataset.retrySongId);
+        btn.loading = true;
+        btn.disabled = true;
+        try {
+          await retrySongApi(id);
+          snackbar({ message: t('admin.retriedToast'), placement: 'top' });
+        } catch (err) {
+          snackbar({ message: err.message || t('admin.retryFailed'), placement: 'top' });
+          btn.loading = false;
+          btn.disabled = false;
+        }
+      });
+    });
+
+    listWrap.querySelectorAll('[data-delete-song-id]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.dataset.deleteSongId);
+        const song = state.songs.find((s) => s.id === id);
+        if (!song) return;
+        try {
+          await confirm({
+            headline: t('admin.deleteHeadline'),
+            description: song.file_name
+              ? t('admin.deleteDescWithFile', { title: song.title })
+              : t('admin.deleteDescNoFile', { title: song.title }),
+            confirmText: t('admin.deleteConfirm'),
+            cancelText: t('common.cancel'),
+          });
+        } catch {
+          return;
+        }
+        try {
+          await deleteSongApi(id, true);
+          snackbar({ message: t('admin.deletedToast'), placement: 'top' });
+        } catch (err) {
+          snackbar({ message: err.message || t('admin.deleteFailed'), placement: 'top' });
+        }
+      });
+    });
+  }
+
+  searchInput?.addEventListener('input', () => {
+    state.adminTaskQuery = searchInput.value || '';
+    renderList();
+  });
+  filterSelect?.addEventListener('change', () => {
+    state.adminTaskFilter = filterSelect.value || 'all';
+    renderList();
   });
 
-  body.querySelectorAll('[data-lyrics-song-id]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = Number(btn.dataset.lyricsSongId);
-      const song = state.songs.find((s) => s.id === id);
-      if (song) onOpenLyricsDialog?.(song);
-    });
-  });
-
-  body.querySelectorAll('[data-error-song-id]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = Number(btn.dataset.errorSongId);
-      const song = state.songs.find((s) => s.id === id);
-      if (song) onOpenErrorDialog(song);
-    });
-  });
-
-  body.querySelectorAll('[data-retry-song-id]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const id = Number(btn.dataset.retrySongId);
-      btn.loading = true;
-      btn.disabled = true;
-      try {
-        await retrySongApi(id);
-        snackbar({ message: t('admin.retriedToast'), placement: 'top' });
-      } catch (err) {
-        snackbar({ message: err.message || t('admin.retryFailed'), placement: 'top' });
-        btn.loading = false;
-        btn.disabled = false;
-      }
-    });
-  });
-
-  body.querySelectorAll('[data-delete-song-id]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const id = Number(btn.dataset.deleteSongId);
-      const song = state.songs.find((s) => s.id === id);
-      if (!song) return;
-      try {
-        await confirm({
-          headline: t('admin.deleteHeadline'),
-          description: song.file_name
-            ? t('admin.deleteDescWithFile', { title: song.title })
-            : t('admin.deleteDescNoFile', { title: song.title }),
-          confirmText: t('admin.deleteConfirm'),
-          cancelText: t('common.cancel'),
-        });
-      } catch {
-        return;
-      }
-      try {
-        await deleteSongApi(id, true);
-        snackbar({ message: t('admin.deletedToast'), placement: 'top' });
-      } catch (err) {
-        snackbar({ message: err.message || t('admin.deleteFailed'), placement: 'top' });
-      }
-    });
-  });
+  renderList();
 }
 
 function renderSettingsTab(body) {
   const s = state.settings;
   const diag = state.diagnostics;
+  state.adminSettingsDirty = false;
 
   body.innerHTML = `
     <mdui-card variant="outlined" class="settings-panel-card">
@@ -632,6 +708,12 @@ function renderSettingsTab(body) {
   const form = body.querySelector('#admin-settings-form');
   const saveBtn = body.querySelector('#save-settings-btn');
 
+  const markDirty = () => {
+    state.adminSettingsDirty = true;
+  };
+  form.addEventListener('input', markDirty);
+  form.addEventListener('change', markDirty);
+
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const className = (body.querySelector('#set-class-name').value || '').trim();
@@ -661,6 +743,7 @@ function renderSettingsTab(body) {
         public_preview: publicPreview,
         auto_fetch_lyrics: autoFetchLyrics,
       });
+      state.adminSettingsDirty = false;
       snackbar({ message: t('admin.settingsSaved'), placement: 'top' });
     } catch (err) {
       snackbar({ message: err.message || t('admin.settingsFailed'), placement: 'top' });

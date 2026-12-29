@@ -47,21 +47,14 @@ import {
   resolveNextModeFromAmllRepeat,
   resolveNextModeFromAmllShuffle,
 } from '../lyrics/amllAdapter.js';
-import {
-  connectPlayerEvents,
-  fetchCompletedSongs,
-  fetchPlayerInitialData,
-  fetchSongLyrics,
-} from '../playerApi.js';
+import { fetchSongLyrics } from '../playerApi.js';
 import {
   filterAndSortSongs,
   isVideoSong,
   nextPlayMode,
   pickNextSong,
   pickPrevSong,
-  removeSongFromList,
   resolvePlaybackList,
-  upsertCompletedSong,
 } from '../playerLogic.js';
 import { formatLabel } from '../utils.js';
 import EmptyStage from './components/EmptyStage.jsx';
@@ -74,70 +67,22 @@ import TopBar from './components/TopBar.jsx';
 import VideoStageOverlay from './components/VideoStageOverlay.jsx';
 import { getSafeFallbackCoverUrl, resolveSafeCoverUrl } from './coverLoader.js';
 import { useLocale } from './hooks/useLocale.js';
-
-const STORAGE_KEYS = {
-  volume: 'class_jukebox_player_volume',
-  muted: 'class_jukebox_player_muted',
-  mode: 'class_jukebox_player_mode',
-  speed: 'class_jukebox_player_speed',
-  sort: 'class_jukebox_player_sort',
-  lastSongId: 'class_jukebox_player_last_song_id',
-  lyricsMode: 'class_jukebox_player_lyrics_mode',
-  showTranslation: 'class_jukebox_lyrics_show_translation',
-  showRomaji: 'class_jukebox_lyrics_show_romaji',
-};
+import { useMediaSession, useMediaSessionHandlers } from './hooks/useMediaSession.js';
+import { usePlayerLibrary } from './hooks/usePlayerLibrary.js';
+import { usePlayerShortcuts } from './hooks/usePlayerShortcuts.js';
+import { useToasts } from './hooks/useToasts.js';
+import {
+  loadSavedBool,
+  loadSavedMode,
+  loadSavedSort,
+  loadSavedSpeed,
+  loadSavedVolume,
+  STORAGE_KEYS,
+  stopMediaElement,
+} from './playerStorage.js';
 
 const PLAYER_FONT_FAMILY =
   "'Roboto', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif";
-
-function loadSavedVolume() {
-  const raw = Number(localStorage.getItem(STORAGE_KEYS.volume));
-  if (Number.isFinite(raw) && raw >= 0 && raw <= 100) {
-    return Math.round(raw);
-  }
-  return 85;
-}
-
-function loadSavedMode() {
-  const saved = localStorage.getItem(STORAGE_KEYS.mode);
-  return ['list', 'single', 'shuffle'].includes(saved) ? saved : 'list';
-}
-
-function loadSavedSpeed() {
-  const raw = Number(localStorage.getItem(STORAGE_KEYS.speed));
-  return [0.75, 1, 1.25, 1.5, 2].includes(raw) ? raw : 1;
-}
-
-function loadSavedSort() {
-  const saved = localStorage.getItem(STORAGE_KEYS.sort);
-  return ['newest', 'oldest', 'title'].includes(saved) ? saved : 'newest';
-}
-
-function loadSavedBool(key, fallback) {
-  const raw = localStorage.getItem(key);
-  if (raw === 'true') return true;
-  if (raw === 'false') return false;
-  return fallback;
-}
-
-function stopMediaElement(el) {
-  if (!el) return;
-  el.pause();
-  el.removeAttribute('src');
-  el.load();
-}
-
-function isEditableEvent(event) {
-  const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
-  return path.some((node) => {
-    if (!node || !(node instanceof HTMLElement)) return false;
-    const tag = node.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'MDUI-TEXT-FIELD') {
-      return true;
-    }
-    return node.isContentEditable;
-  });
-}
 
 export default function PlayerApp() {
   const store = useStore();
@@ -174,7 +119,7 @@ export default function PlayerApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(() => Boolean(document.fullscreenElement));
-  const [toasts, setToasts] = useState([]);
+  const { toasts, showToast, dismissToast } = useToasts();
 
   const [hideLyricView, setHideLyricView] = useAtom(hideLyricViewAtom);
   const [showTranslation, setShowTranslation] = useAtom(enableLyricTranslationLineAtom);
@@ -208,7 +153,6 @@ export default function PlayerApp() {
     isPlaying: false,
     trackSwitchPendingPlay: false,
     trackSwitchSeq: 0,
-    consecutiveErrors: 0,
     initialLoaded: false,
     lyricsRequestSeq: 0,
     coverRequestSeq: 0,
@@ -236,40 +180,13 @@ export default function PlayerApp() {
   const tRef = useRef(t);
   tRef.current = t;
 
-  const toastSeqRef = useRef(0);
-  const toastTimersRef = useRef(new Map());
-
-  const dismissToast = useCallback((id) => {
-    const timer = toastTimersRef.current.get(id);
-    if (timer) {
-      clearTimeout(timer);
-      toastTimersRef.current.delete(id);
-    }
-    setToasts((prev) => prev.filter((item) => item.id !== id));
-  }, []);
-
-  const showToast = useCallback(
-    (message) => {
-      if (!message) return;
-      const id = ++toastSeqRef.current;
-      setToasts((prev) => [...prev.slice(-2), { id, message }]);
-      const timer = setTimeout(() => {
-        toastTimersRef.current.delete(id);
-        setToasts((prev) => prev.filter((item) => item.id !== id));
-      }, 3400);
-      toastTimersRef.current.set(id, timer);
-    },
-    [],
-  );
-
-  useEffect(() => {
-    return () => {
-      for (const timer of toastTimersRef.current.values()) {
-        clearTimeout(timer);
-      }
-      toastTimersRef.current.clear();
-    };
-  }, []);
+  const { updateMediaSessionMetadata, updatePlaybackUIState } = useMediaSession({
+    rtRef,
+    tRef,
+    store,
+    setIsPlaying,
+    musicPlayingAtom,
+  });
 
   const getActiveMedia = useCallback((songOverride = rtRef.current.currentSong) => {
     return isVideoSong(songOverride) ? videoRef.current : audioRef.current;
@@ -391,12 +308,13 @@ export default function PlayerApp() {
   // Resolve CORS-safe cover art asynchronously
   useEffect(() => {
     const seq = ++rtRef.current.coverRequestSeq;
-    if (!currentSong) {
+    const song = rtRef.current.currentSong;
+    if (!song) {
       store.set(musicCoverAtom, getSafeFallbackCoverUrl());
       return;
     }
-    resolveSafeCoverUrl(currentSong).then((safeUrl) => {
-      if (seq === rtRef.current.coverRequestSeq && rtRef.current.currentSong?.id === currentSong.id) {
+    resolveSafeCoverUrl(song).then((safeUrl) => {
+      if (seq === rtRef.current.coverRequestSeq && rtRef.current.currentSong?.id === song.id) {
         store.set(musicCoverAtom, safeUrl);
       }
     });
@@ -417,42 +335,6 @@ export default function PlayerApp() {
   useEffect(() => {
     document.title = currentSong ? `${currentSong.title} - ${brandTitle}` : brandTitle;
   }, [currentSong, brandTitle]);
-
-  // Update Media Session metadata & playback state
-  const updateMediaSessionMetadata = useCallback(
-    (song) => {
-      if (!('mediaSession' in navigator) || !song) return;
-      try {
-        const artwork = song.thumbnail ? [{ src: song.thumbnail }] : [];
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: song.title || tRef.current('common.unknownTrack'),
-          artist: song.artist || song.requester || tRef.current('player.classLibraryArtist'),
-          album: localizeClassName(rtRef.current.settings.class_name),
-          artwork,
-        });
-      } catch {
-        // ignore unsupported metadata errors
-      }
-    },
-    [],
-  );
-
-  const updatePlaybackUIState = useCallback(
-    (playing) => {
-      const next = Boolean(playing);
-      rtRef.current.isPlaying = next;
-      setIsPlaying(next);
-      store.set(musicPlayingAtom, next);
-      if ('mediaSession' in navigator) {
-        try {
-          navigator.mediaSession.playbackState = next ? 'playing' : 'paused';
-        } catch {
-          // ignore
-        }
-      }
-    },
-    [store],
-  );
 
   // 60fps position push into Jotai atom while playing
   useEffect(() => {
@@ -562,7 +444,6 @@ export default function PlayerApp() {
       }
 
       rtRef.current.currentSong = song;
-      rtRef.current.consecutiveErrors = 0;
       localStorage.setItem(STORAGE_KEYS.lastSongId, String(song.id));
 
       setCurrentSong(song);
@@ -910,7 +791,6 @@ export default function PlayerApp() {
       const onPlaying = () => {
         if (el !== getActiveMedia()) return;
         rtRef.current.trackSwitchPendingPlay = false;
-        rtRef.current.consecutiveErrors = 0;
         setIsBuffering(false);
         updatePlaybackUIState(true);
       };
@@ -958,7 +838,6 @@ export default function PlayerApp() {
         rtRef.current.trackSwitchPendingPlay = false;
         setIsBuffering(false);
         updatePlaybackUIState(false);
-        rtRef.current.consecutiveErrors += 1;
         const title =
           rtRef.current.currentSong?.title || tRef.current('player.currentTrackFallback');
         showToast(tRef.current('player.mediaLoadFailed', { title }));
@@ -1010,110 +889,23 @@ export default function PlayerApp() {
     return () => document.removeEventListener('fullscreenchange', syncFs);
   }, []);
 
-  // Media Session handlers
-  useEffect(() => {
-    if (!('mediaSession' in navigator)) return undefined;
-    const safeSetAction = (action, handler) => {
-      try {
-        navigator.mediaSession.setActionHandler(action, handler);
-      } catch {
-        // ignore unsupported actions
-      }
-    };
-    safeSetAction('play', () => {
-      const media = getActiveMedia();
-      if (media?.paused) togglePlayPause();
-    });
-    safeSetAction('pause', () => {
-      const media = getActiveMedia();
-      if (media && !media.paused) togglePlayPause();
-    });
-    safeSetAction('previoustrack', playPrev);
-    safeSetAction('nexttrack', () => playNext({ autoEnded: false }));
-    safeSetAction('seekbackward', (details) => seekBy(-(details?.seekOffset || 5)));
-    safeSetAction('seekforward', (details) => seekBy(details?.seekOffset || 5));
-    safeSetAction('seekto', (details) => {
-      if (typeof details?.seekTime === 'number') {
-        seekToSeconds(details.seekTime);
-      }
-    });
-    return undefined;
-  }, [getActiveMedia, playNext, playPrev, seekBy, seekToSeconds, togglePlayPause]);
+  useMediaSessionHandlers({
+    getActiveMedia,
+    togglePlayPause,
+    playPrev,
+    playNext,
+    seekBy,
+    seekToSeconds,
+  });
 
-  // Keyboard shortcuts
-  useEffect(() => {
-    const handleKeyDown = (event) => {
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-
-      if (shortcutsOpen) {
-        if (event.key === 'Escape') {
-          setShortcutsOpen(false);
-        }
-        return;
-      }
-
-      if (event.key === 'Escape') {
-        if (settingsOpen) {
-          setSettingsOpen(false);
-          return;
-        }
-        if (playlistOpen) {
-          setPlaylistOpen(false);
-          return;
-        }
-      }
-
-      if (isEditableEvent(event)) return;
-
-      const key = event.key.toLowerCase();
-      if (event.code === 'Space' || key === 'k') {
-        event.preventDefault();
-        togglePlayPause();
-      } else if (event.key === 'ArrowLeft') {
-        event.preventDefault();
-        seekBy(-5);
-      } else if (event.key === 'ArrowRight') {
-        event.preventDefault();
-        seekBy(5);
-      } else if (key === 'p') {
-        event.preventDefault();
-        playPrev();
-      } else if (key === 'n') {
-        event.preventDefault();
-        playNext({ autoEnded: false });
-      } else if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        applyVolumeAndMute(rtRef.current.volume + 5, false);
-      } else if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        const nextVol = rtRef.current.volume - 5;
-        applyVolumeAndMute(nextVol, nextVol <= 0);
-      } else if (key === 'm') {
-        event.preventDefault();
-        toggleMute();
-      } else if (key === 'l') {
-        event.preventDefault();
-        cyclePlayMode();
-      } else if (key === 'f') {
-        event.preventDefault();
-        togglePageFullscreen();
-      } else if (key === 'g') {
-        event.preventDefault();
-        if (rtRef.current.currentSong) {
-          setHideLyricView((v) => !v);
-        }
-      } else if (key === 'q') {
-        event.preventDefault();
-        setPlaylistOpen((v) => !v);
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [
+  usePlayerShortcuts({
+    rtRef,
     shortcutsOpen,
+    setShortcutsOpen,
     settingsOpen,
+    setSettingsOpen,
     playlistOpen,
+    setPlaylistOpen,
     togglePlayPause,
     seekBy,
     playPrev,
@@ -1123,203 +915,30 @@ export default function PlayerApp() {
     cyclePlayMode,
     togglePageFullscreen,
     setHideLyricView,
-  ]);
+  });
 
-  // Library sync helpers
-  const applyInitialLibrary = useCallback(
-    (songs, { preserveActive = false } = {}) => {
-      const sorted = filterAndSortSongs(songs, { sortOrder: 'newest' });
-      rtRef.current.allSongs = sorted;
-      setAllSongs(sorted);
-
-      if (sorted.length === 0) {
-        enterEmptyStage();
-        return;
-      }
-
-      if (preserveActive && rtRef.current.currentSong) {
-        const stillHere = sorted.find((s) => s.id === rtRef.current.currentSong.id);
-        if (stillHere) {
-          rtRef.current.currentSong = stillHere;
-          setCurrentSong(stillHere);
-          updateMediaSessionMetadata(stillHere);
-          return;
-        }
-      }
-
-      const savedId = Number(localStorage.getItem(STORAGE_KEYS.lastSongId));
-      const initialSong = sorted.find((s) => s.id === savedId) || sorted[0];
-      loadSong(initialSong, { autoplay: false, pushHistory: false });
-    },
-    [enterEmptyStage, loadSong, updateMediaSessionMetadata],
-  );
-
-  // Boot & SSE connection
-  useEffect(() => {
-    let cancelled = false;
-    let disconnectEvents = null;
-
-    const handleSongEvent = (incomingSong) => {
-      const { songs, isNewlyAdded, removed } = upsertCompletedSong(
-        rtRef.current.allSongs,
-        incomingSong,
-      );
-      rtRef.current.allSongs = songs;
-      setAllSongs(songs);
-
-      if (isNewlyAdded && rtRef.current.initialLoaded) {
-        showToast(tRef.current('player.newSongToast', { title: incomingSong.title }));
-      }
-
-      if (songs.length === 0) {
-        enterEmptyStage();
-        return;
-      }
-
-      if (!rtRef.current.currentSong) {
-        loadSong(songs[0], { autoplay: false, pushHistory: false });
-        return;
-      }
-
-      if (removed && rtRef.current.currentSong.id === incomingSong.id) {
-        const wasPlaying = rtRef.current.isPlaying;
-        const nextVisible = filterAndSortSongs(songs, {
-          query: rtRef.current.searchQuery,
-          mediaFilter: rtRef.current.mediaFilter,
-          sortOrder: rtRef.current.sortOrder,
-        });
-        const queue = resolvePlaybackList(nextVisible, songs, null);
-        const nextSong = queue[0] || songs[0];
-        loadSong(nextSong, { autoplay: wasPlaying, pushHistory: false });
-        return;
-      }
-
-      if (
-        incomingSong.status === 'completed' &&
-        rtRef.current.currentSong.id === incomingSong.id
-      ) {
-        rtRef.current.currentSong = incomingSong;
-        setCurrentSong(incomingSong);
-        updateMediaSessionMetadata(incomingSong);
-      }
-    };
-
-    const handleSongDeleted = (songId) => {
-      const id = Number(songId);
-      const wasCurrent = rtRef.current.currentSong?.id === id;
-      const wasPlaying = rtRef.current.isPlaying;
-
-      const nextAll = removeSongFromList(rtRef.current.allSongs, id);
-      rtRef.current.allSongs = nextAll;
-      rtRef.current.shuffleHistory = rtRef.current.shuffleHistory.filter((itemId) => itemId !== id);
-      setAllSongs(nextAll);
-
-      if (nextAll.length === 0) {
-        enterEmptyStage();
-        return;
-      }
-
-      if (wasCurrent) {
-        const queue = resolvePlaybackList(rtRef.current.visibleSongs, nextAll, null);
-        const nextSong = queue[0] || nextAll[0];
-        loadSong(nextSong, { autoplay: wasPlaying, pushHistory: false });
-      }
-    };
-
-    const handleSettingsUpdated = (nextSettings) => {
-      const prevAccessible = canAccessMediaFn();
-      const merged = { ...rtRef.current.settings, ...nextSettings };
-      rtRef.current.settings = merged;
-      setSettings(merged);
-      const nowAccessible = Boolean(merged.public_preview || rtRef.current.isAdmin);
-
-      if (!prevAccessible && nowAccessible && rtRef.current.currentSong) {
-        loadSong(rtRef.current.currentSong, { autoplay: false, pushHistory: false });
-      } else if (prevAccessible && !nowAccessible && rtRef.current.currentSong) {
-        rtRef.current.trackSwitchSeq += 1;
-        rtRef.current.trackSwitchPendingPlay = false;
-        stopMediaElement(audioRef.current);
-        stopMediaElement(videoRef.current);
-        setIsBuffering(false);
-        updatePlaybackUIState(false);
-      }
-    };
-
-    fetchPlayerInitialData()
-      .then(({ settings: initSettings, isAdmin: initAdmin, songs }) => {
-        if (cancelled) return;
-        const merged = { ...rtRef.current.settings, ...initSettings };
-        rtRef.current.settings = merged;
-        rtRef.current.isAdmin = initAdmin;
-        rtRef.current.initialLoaded = true;
-        setSettings(merged);
-        setIsAdmin(initAdmin);
-        setInitialLoaded(true);
-        applyInitialLibrary(songs);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setInitialLoaded(true);
-        showToast(tRef.current('player.loadLibraryFailed', { message: err.message }));
-        enterEmptyStage();
-      })
-      .finally(() => {
-        if (cancelled) return;
-        disconnectEvents = connectPlayerEvents({
-          onStatus: setSseStatus,
-          onSongEvent: handleSongEvent,
-          onSongDeleted: handleSongDeleted,
-          onSettingsUpdated: handleSettingsUpdated,
-          onLyricsUpdated: (payload) => {
-            if (
-              rtRef.current.currentSong &&
-              Number(payload?.song_id) === rtRef.current.currentSong.id
-            ) {
-              loadLyricsForSong(rtRef.current.currentSong, { preservePlayback: true });
-            }
-          },
-          onReconnect: () => {
-            fetchPlayerInitialData()
-              .then(({ settings: nextSettings, isAdmin: nextAdmin, songs }) => {
-                if (cancelled) return;
-                const merged = { ...rtRef.current.settings, ...nextSettings };
-                rtRef.current.settings = merged;
-                rtRef.current.isAdmin = nextAdmin;
-                setSettings(merged);
-                setIsAdmin(nextAdmin);
-                applyInitialLibrary(songs, { preserveActive: true });
-              })
-              .catch(() => {});
-          },
-        });
-      });
-
-    return () => {
-      cancelled = true;
-      disconnectEvents?.();
-    };
-  }, [
-    applyInitialLibrary,
-    canAccessMediaFn,
+  const { handleRefreshLibrary } = usePlayerLibrary({
+    rtRef,
+    tRef,
+    audioRef,
+    videoRef,
     enterEmptyStage,
-    loadLyricsForSong,
     loadSong,
+    loadLyricsForSong,
     showToast,
-    updateMediaSessionMetadata,
     updatePlaybackUIState,
-  ]);
-
-  const handleRefreshLibrary = async () => {
-    setIsRefreshing(true);
-    try {
-      const songs = await fetchCompletedSongs();
-      applyInitialLibrary(songs, { preserveActive: true });
-    } catch (err) {
-      showToast(err.message || t('player.refreshFailed'));
-    } finally {
-      setIsRefreshing(false);
-    }
-  };
+    updateMediaSessionMetadata,
+    canAccessMediaFn,
+    t,
+    setAllSongs,
+    setCurrentSong,
+    setSettings,
+    setIsAdmin,
+    setInitialLoaded,
+    setSseStatus,
+    setIsBuffering,
+    setIsRefreshing,
+  });
 
   // Track index readout
   const trackIndexText = useMemo(() => {

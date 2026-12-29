@@ -138,7 +138,7 @@ for (const [key, meta] of Object.entries(lock.packages || {})) {
         ? pkg.repository.url.replace(/^git\+/, '').replace(/\.git$/, '')
         : '';
 
-  let text = '';
+  let text;
   if (AGPL_PACKAGES.has(name) || license === 'AGPL-3.0-only') {
     text = 'This package is licensed under the GNU Affero General Public License v3.0 only.\nSee LICENSE.txt (included alongside this file) for the full license text.';
   } else {

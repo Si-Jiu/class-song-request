@@ -453,34 +453,34 @@ export function initAdminLyricsDialog(dialogEl) {
       snackbar({ message: t('lyricsDialog.fileTooLarge'), placement: 'top' });
       return;
     }
-    const ext = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
-    const buf = await file.arrayBuffer();
-    const bytes = new Uint8Array(buf);
-    const isKrcMagic =
-      bytes.length >= 4 && bytes[0] === 0x6b && bytes[1] === 0x72 && bytes[2] === 0x63 && bytes[3] === 0x31;
-
-    let payload;
-    if (ext === 'krc' || ext === 'qrc' || isKrcMagic) {
-      payload = {
-        raw_base64: uint8ToBase64(bytes),
-        filename: file.name,
-        format_hint: formatHintEl.value || 'auto',
-        offset_ms: currentDoc?.offset_ms || 0,
-      };
-    } else {
-      const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-      rawTextEl.value = text;
-      payload = {
-        raw_text: text,
-        filename: file.name,
-        format_hint: formatHintEl.value || 'auto',
-        offset_ms: currentDoc?.offset_ms || 0,
-      };
-    }
-
     importBtn.loading = true;
     importBtn.disabled = true;
     try {
+      const ext = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const isKrcMagic =
+        bytes.length >= 4 && bytes[0] === 0x6b && bytes[1] === 0x72 && bytes[2] === 0x63 && bytes[3] === 0x31;
+
+      let payload;
+      if (ext === 'krc' || ext === 'qrc' || isKrcMagic) {
+        payload = {
+          raw_base64: uint8ToBase64(bytes),
+          filename: file.name,
+          format_hint: formatHintEl.value || 'auto',
+          offset_ms: currentDoc?.offset_ms || 0,
+        };
+      } else {
+        const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+        rawTextEl.value = text;
+        payload = {
+          raw_text: text,
+          filename: file.name,
+          format_hint: formatHintEl.value || 'auto',
+          offset_ms: currentDoc?.offset_ms || 0,
+        };
+      }
+
       currentDoc = await saveAdminLyricsApi(currentSong.id, payload);
       statusPhase = 'idle';
       renderCurrentStatus();
@@ -570,6 +570,13 @@ export function initAdminLyricsDialog(dialogEl) {
       currentDoc = await fetchSongLyricsApi(song.id);
       statusPhase = 'idle';
       renderCurrentStatus();
+      if (
+        (!currentDoc || currentDoc.status === 'none') &&
+        currentSong?.id === song.id &&
+        dialogEl.open
+      ) {
+        runSearch();
+      }
     } catch {
       statusPhase = 'error';
       renderCurrentStatus();

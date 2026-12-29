@@ -509,8 +509,6 @@ class LyricsService:
             auto_parse_lyrics(raw_payload, format_hint=format_hint, filename=filename),
             duration_ms=duration_ms,
         )
-        if not raw_text_store and isinstance(raw_payload, bytes):
-            raw_text_store = ""
 
         return self._persist_parsed(
             song_id=song_id,

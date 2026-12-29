@@ -572,7 +572,9 @@ subscribe((eventReason) => {
     } else if (state.activeTab === 'library') {
       renderLibraryList(viewContainer, viewCallbacks);
     } else if (state.activeTab === 'admin' && state.adminTab === 'settings') {
-      renderAdminActiveSubTab(viewContainer, viewCallbacks);
+      if (!state.adminSettingsDirty) {
+        renderAdminActiveSubTab(viewContainer, viewCallbacks);
+      }
     }
   }
 });

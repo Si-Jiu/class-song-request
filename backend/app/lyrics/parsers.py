@@ -15,7 +15,6 @@ import html
 import json
 import re
 import xml.etree.ElementTree as ET
-from typing import Any
 
 from .decrypters import decrypt_krc, decrypt_qrc
 from .models import (
