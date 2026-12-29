@@ -28,10 +28,35 @@ async function request(url, options = {}) {
   return data;
 }
 
+export async function fetchAllSongs() {
+  const pageSize = 500;
+  const maxPages = 50;
+  const items = [];
+  let counts = null;
+  let total = null;
+  let offset = 0;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const res = await request(`/api/songs?limit=${pageSize}&offset=${offset}`);
+    const pageItems = Array.isArray(res?.items) ? res.items : [];
+    items.push(...pageItems);
+    if (res?.counts) {
+      counts = res.counts;
+    }
+    total = Number(res?.total ?? items.length);
+    if (pageItems.length === 0 || items.length >= total) {
+      break;
+    }
+    offset += pageItems.length;
+  }
+
+  return { items, total: total ?? items.length, counts };
+}
+
 export async function loadInitialData() {
   const [cfg, listRes] = await Promise.all([
     request('/api/config'),
-    request('/api/songs?limit=200'),
+    fetchAllSongs(),
   ]);
   state.settings = cfg.settings;
   state.isAdmin = Boolean(cfg.is_admin);
@@ -48,7 +73,7 @@ export async function loadInitialData() {
 }
 
 export async function refreshSongs() {
-  const res = await request('/api/songs?limit=200');
+  const res = await fetchAllSongs();
   state.songs = res.items || [];
   if (res.counts) {
     state.counts = res.counts;

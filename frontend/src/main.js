@@ -177,6 +177,17 @@ themeModeMenu.addEventListener('change', () => {
   syncThemeButtonIcon(mode);
 });
 
+function syncMiniPlayerMeta(song) {
+  if (!song) return;
+  playerTitle.textContent = song.title || t('common.unknownTrack');
+  playerSubtitle.textContent = [
+    song.artist,
+    t('common.requestedBy', { requester: song.requester }),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 // Media Playback (Audio Mini Player & Video Dialog)
 function openPlaySong(song) {
   if (!song || song.status !== 'completed') return;
@@ -196,17 +207,6 @@ function openPlaySong(song) {
     videoEl.play().catch(() => {});
     return;
   }
-
-function syncMiniPlayerMeta(song) {
-  if (!song) return;
-  playerTitle.textContent = song.title || t('common.unknownTrack');
-  playerSubtitle.textContent = [
-    song.artist,
-    t('common.requestedBy', { requester: song.requester }),
-  ]
-    .filter(Boolean)
-    .join(' · ');
-}
 
   state.playerSong = song;
   activePreviewSong = song;
@@ -584,13 +584,7 @@ onLocaleChange(() => {
   }
   syncChrome();
   if (state.playerSong) {
-    playerTitle.textContent = state.playerSong.title || t('common.unknownTrack');
-    playerSubtitle.textContent = [
-      state.playerSong.artist,
-      t('common.requestedBy', { requester: state.playerSong.requester }),
-    ]
-      .filter(Boolean)
-      .join(' · ');
+    syncMiniPlayerMeta(state.playerSong);
   }
   adminLyricsController.refreshLocale();
   renderActiveView();

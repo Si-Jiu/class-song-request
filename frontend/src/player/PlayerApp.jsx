@@ -213,6 +213,9 @@ export default function PlayerApp() {
     lyricsRequestSeq: 0,
     coverRequestSeq: 0,
     lyricsLoadingTimer: null,
+    searchQuery: '',
+    mediaFilter: 'all',
+    sortOrder: 'newest',
   });
 
   rtRef.current.allSongs = allSongs;
@@ -226,6 +229,9 @@ export default function PlayerApp() {
   rtRef.current.playbackRate = playbackRate;
   rtRef.current.isPlaying = isPlaying;
   rtRef.current.initialLoaded = initialLoaded;
+  rtRef.current.searchQuery = searchQuery;
+  rtRef.current.mediaFilter = mediaFilter;
+  rtRef.current.sortOrder = sortOrder;
 
   const tRef = useRef(t);
   tRef.current = t;
@@ -1178,9 +1184,9 @@ export default function PlayerApp() {
       if (removed && rtRef.current.currentSong.id === incomingSong.id) {
         const wasPlaying = rtRef.current.isPlaying;
         const nextVisible = filterAndSortSongs(songs, {
-          query: searchQuery,
-          mediaFilter,
-          sortOrder,
+          query: rtRef.current.searchQuery,
+          mediaFilter: rtRef.current.mediaFilter,
+          sortOrder: rtRef.current.sortOrder,
         });
         const queue = resolvePlaybackList(nextVisible, songs, null);
         const nextSong = queue[0] || songs[0];
