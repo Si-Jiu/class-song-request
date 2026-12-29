@@ -4,6 +4,7 @@ import asyncio
 import io
 import logging
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -16,6 +17,10 @@ from .database import Database, utc_now_iso
 from .events import EventBus
 
 logger = logging.getLogger("class-jukebox.downloader")
+
+
+class _DownloadCancelled(Exception):
+    """Raised from yt-dlp progress hooks when a download task is cancelled."""
 
 _IGNORED_TEMP_SUFFIXES = (".part", ".ytdl", ".temp", ".tmp", ".jpg", ".jpeg", ".webp", ".png", ".json", ".description")
 _BILIBILI_DOMAINS = (
@@ -281,6 +286,7 @@ class DownloadManager:
         self._bg_tasks: set[asyncio.Task[None]] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stopping = False
+        self._cancel_flags: dict[int, threading.Event] = {}
 
     async def start(self) -> None:
         self._stopping = False
@@ -297,6 +303,8 @@ class DownloadManager:
 
     async def stop(self) -> None:
         self._stopping = True
+        for flag in list(self._cancel_flags.values()):
+            flag.set()
         for task in self._workers:
             task.cancel()
         for bg in list(self._bg_tasks):
@@ -391,6 +399,8 @@ class DownloadManager:
         loop = self._loop or asyncio.get_running_loop()
         last_emit_ts = 0.0
         last_emit_pct = -1.0
+        cancel_event = threading.Event()
+        self._cancel_flags[song_id] = cancel_event
 
         def push_progress(pct: float, text: str) -> None:
             # Runs on the yt-dlp worker thread: DB access is thread-safe, while
@@ -421,6 +431,8 @@ class DownloadManager:
             captured_paths: list[str] = []
 
             def progress_hook(d: dict[str, Any]) -> None:
+                if cancel_event.is_set() or self._stopping:
+                    raise _DownloadCancelled("下载任务已取消")
                 st = d.get("status")
                 if st == "downloading":
                     total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
@@ -441,6 +453,8 @@ class DownloadManager:
                     schedule_progress(95.0, "下载完成，准备处理...", force=True)
 
             def pp_hook(d: dict[str, Any]) -> None:
+                if cancel_event.is_set() or self._stopping:
+                    raise _DownloadCancelled("下载任务已取消")
                 st = d.get("status")
                 if st == "started":
                     schedule_progress(96.0, "正在转码封装...", force=True)
@@ -492,22 +506,26 @@ class DownloadManager:
                 ydl_opts["merge_output_format"] = "mp4"
                 ydl_opts["postprocessors"] = [{"key": "FFmpegMetadata"}]
 
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(song["url"], download=True)
-                if info and info.get("_type") == "playlist" and info.get("entries"):
-                    entries = [e for e in info["entries"] if e]
-                    if entries:
-                        info = entries[0]
-                prepared = ydl.prepare_filename(info) if info else None
-                final_file = _resolve_final_file(
-                    download_dir=download_dir,
-                    prefix=prefix,
-                    fmt=fmt,
-                    captured_paths=captured_paths,
-                    info=info,
-                    prepared_filename=prepared,
-                )
-                return final_file, (info or {})
+            try:
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    info = ydl.extract_info(song["url"], download=True)
+                    if info and info.get("_type") == "playlist" and info.get("entries"):
+                        entries = [e for e in info["entries"] if e]
+                        if entries:
+                            info = entries[0]
+                    prepared = ydl.prepare_filename(info) if info else None
+                    final_file = _resolve_final_file(
+                        download_dir=download_dir,
+                        prefix=prefix,
+                        fmt=fmt,
+                        captured_paths=captured_paths,
+                        info=info,
+                        prepared_filename=prepared,
+                    )
+                    return final_file, (info or {})
+            except _DownloadCancelled:
+                _cleanup_partial_files(download_dir, prefix)
+                raise
 
         try:
             final_path, info = await asyncio.to_thread(run_ytdlp)
@@ -519,6 +537,17 @@ class DownloadManager:
                 except OSError:
                     pass
                 return
+
+            max_bytes = cfg_module.config.max_filesize_mb * 1024 * 1024
+            final_size = final_path.stat().st_size
+            if final_size > max_bytes:
+                try:
+                    final_path.unlink()
+                except OSError:
+                    pass
+                raise ValueError(
+                    f"最终文件大小（{final_size} 字节）超过限制（{cfg_module.config.max_filesize_mb} MB）"
+                )
 
             backfill: dict[str, Any] = {}
             if info:
@@ -557,6 +586,24 @@ class DownloadManager:
             self._publish_song("song_updated", completed)
             if completed:
                 self._spawn_completed_hook(completed)
+        except _DownloadCancelled as exc:
+            _cleanup_partial_files(download_dir, prefix)
+            if self.db.get_song(song_id) is not None:
+                if self._stopping:
+                    self.db.update_song(
+                        song_id,
+                        status="queued",
+                        progress=0.0,
+                        progress_text="服务重启，等待重新下载...",
+                    )
+                else:
+                    failed = self.db.update_song(
+                        song_id,
+                        status="failed",
+                        progress_text="下载已取消",
+                        error_message=str(exc) or "下载已取消",
+                    )
+                    self._publish_song("song_updated", failed)
         except Exception as exc:
             _cleanup_partial_files(download_dir, prefix)
             err_msg = re.sub(r"\x1b\[[0-9;]*m", "", str(exc)).strip()
@@ -571,3 +618,5 @@ class DownloadManager:
                     error_message=err_msg or "未知下载错误",
                 )
                 self._publish_song("song_updated", failed)
+        finally:
+            self._cancel_flags.pop(song_id, None)

@@ -218,11 +218,13 @@ def create_app() -> FastAPI:
         cfg_module.config.data_dir.mkdir(parents=True, exist_ok=True)
         cfg_module.config.download_dir.mkdir(parents=True, exist_ok=True)
         db.init_db()
+        await lyrics_service.startup()
         await downloader.start()
         try:
             yield
         finally:
             await downloader.stop()
+            await lyrics_service.aclose()
             db.close()
 
     app = FastAPI(title="Class Song Request API", version="1.0.0", lifespan=lifespan)

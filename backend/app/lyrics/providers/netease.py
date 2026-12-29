@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 from ..models import LyricsParseError
@@ -78,38 +77,8 @@ class NeteaseProvider:
                 )
             )
 
-        async def _probe_type(cand: LyricCandidate) -> None:
-            try:
-                resp = await asyncio.wait_for(
-                    client.get(
-                        "https://interface.music.163.com/api/song/lyric",
-                        params={"id": cand.candidate_id, "lv": -1, "tv": -1, "rv": -1, "yv": -1, "kv": -1},
-                        headers=_HEADERS,
-                    ),
-                    timeout=2.5,
-                )
-                if resp.status_code != 200:
-                    return
-                data = resp.json()
-                yrc_text = str((data.get("yrc") or {}).get("lyric") or "").strip()
-                lrc_text = str((data.get("lrc") or {}).get("lyric") or "").strip()
-                if yrc_text:
-                    try:
-                        parsed = parse_yrc(yrc_text)
-                        cand.lyric_type = "syllable" if parsed.is_syllable else "line"
-                        cand.has_syllable_hint = cand.lyric_type == "syllable"
-                        return
-                    except LyricsParseError:
-                        pass
-                if lrc_text:
-                    cand.lyric_type = "line"
-                    cand.has_syllable_hint = False
-            except Exception:
-                return
-
-        if candidates:
-            await asyncio.gather(*(_probe_type(c) for c in candidates[:5]), return_exceptions=True)
-
+        # Avoid N+1 lyric-type probes during search to reduce upstream calls
+        # and rate-limit risk; the real format is resolved on fetch/apply.
         return candidates
 
     async def fetch(

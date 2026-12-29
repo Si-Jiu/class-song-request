@@ -955,3 +955,84 @@ def test_diagnostics_reports_js_runtime(isolated_env, monkeypatch: pytest.Monkey
     monkeypatch.setattr(main_module.shutil, "which", none_which)
     diag_none = client.get("/api/admin/settings").json()["diagnostics"]
     assert diag_none["js_runtime"] == "none"
+
+
+def test_url_normalization_dedupes_youtube_and_strips_tracking_params() -> None:
+    from app.url_validator import validate_media_url
+
+    _, norm_short, platform = validate_media_url(
+        "https://youtu.be/dQw4w9WgXcQ?t=30&si=abc", allow_private=True
+    )
+    _, norm_watch, _ = validate_media_url(
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ&utm_source=share&feature=shared",
+        allow_private=True,
+    )
+    _, norm_music, _ = validate_media_url(
+        "https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RD", allow_private=True
+    )
+    assert platform == "YouTube"
+    assert norm_short == norm_watch == norm_music == "https://youtube.com/watch?v=dQw4w9WgXcQ"
+
+    _, norm_p1, _ = validate_media_url(
+        "https://www.bilibili.com/video/BV1xx?p=1&spm_id_from=333.999", allow_private=True
+    )
+    _, norm_p2, _ = validate_media_url(
+        "https://www.bilibili.com/video/BV1xx?p=2&vd_source=xyz", allow_private=True
+    )
+    assert norm_p1 != norm_p2
+    assert "p=1" in norm_p1 and "spm_id_from" not in norm_p1
+    assert "p=2" in norm_p2 and "vd_source" not in norm_p2
+
+    _, norm_sorted, _ = validate_media_url(
+        "https://example.com/x?b=2&a=1&utm_medium=z", allow_private=True
+    )
+    assert norm_sorted.endswith("/x?a=1&b=2")
+
+
+def test_youtube_short_link_dedupes_with_watch_url(isolated_env) -> None:
+    client, _, _ = isolated_env
+    first = client.post(
+        "/api/songs",
+        json={"url": "https://youtu.be/dQw4w9WgXcQ", "title": "Dedupe", "requester": "A"},
+    )
+    assert first.status_code == 201
+    dup = client.post(
+        "/api/songs",
+        json={
+            "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=tracking",
+            "title": "Dedupe",
+            "requester": "B",
+        },
+    )
+    assert dup.status_code == 409
+
+
+def test_database_read_connection_is_query_only_and_sees_writes(tmp_path: Path) -> None:
+    import sqlite3
+
+    from app.database import Database
+
+    db = Database(tmp_path / "rw.db")
+    db.init_db()
+    try:
+        song = db.create_song(
+            url="https://example.com/1",
+            normalized_url="https://example.com/1",
+            title="Original",
+            requester="Tester",
+        )
+        read_conn = db._get_read_conn()
+        assert read_conn is not db._get_conn()
+        with pytest.raises(sqlite3.OperationalError):
+            read_conn.execute(
+                "UPDATE song_requests SET status = 'failed' WHERE id = ?",
+                (song["id"],),
+            )
+        # A fresh read connection must observe committed writes (WAL).
+        db.update_song(song["id"], title="Updated")
+        assert db.get_song(song["id"])["title"] == "Updated"
+        assert db.list_songs(q="Updated")["total"] == 1
+        assert db.list_songs(status="pending")["total"] == 1
+    finally:
+        db.close()
+    assert db._read_conns == []

@@ -5,6 +5,8 @@ import base64
 import contextlib
 import json
 import logging
+import time
+from collections import OrderedDict
 from typing import Any, Callable
 
 from .cleaner import clean_song_query
@@ -26,6 +28,8 @@ from .providers.qqmusic import QQMusicProvider
 MAX_RAW_LYRICS_BYTES = 512 * 1024
 _PROVIDER_TIMEOUT_SEC = 8.0
 _TOTAL_SEARCH_TIMEOUT_SEC = 12.0
+_PREVIEW_CACHE_TTL_SEC = 300.0
+_PREVIEW_CACHE_MAX_ITEMS = 64
 logger = logging.getLogger(__name__)
 
 
@@ -67,9 +71,35 @@ class LyricsService:
         self._provider_map: dict[str, LyricsProvider] = {p.name: p for p in self.providers}
         self._client_factory = client_factory or _default_client_factory
         self._inflight: dict[int, asyncio.Task[dict[str, Any]]] = {}
+        self._shared_client: Any | None = None
+        self._candidate_cache: OrderedDict[
+            tuple[str, str, int | None], tuple[float, ProviderLyricsResult]
+        ] = OrderedDict()
+
+    async def startup(self) -> None:
+        """Create the lifecycle-scoped HTTP client reused across provider calls."""
+        if self._shared_client is not None:
+            return
+        self._shared_client = self._client_factory()
+
+    async def aclose(self) -> None:
+        client = self._shared_client
+        self._shared_client = None
+        if client is None:
+            return
+        close = getattr(client, "aclose", None)
+        if callable(close):
+            try:
+                await close()
+            except Exception:
+                logger.debug("Failed to close lyrics HTTP client", exc_info=True)
 
     @contextlib.asynccontextmanager
     async def _http_client(self):
+        if self._shared_client is not None:
+            yield self._shared_client
+            return
+        # Fallback for standalone use without lifespan startup().
         client = self._client_factory()
         if client is None:
             yield None
@@ -234,6 +264,17 @@ class LyricsService:
         impl = self._provider_map.get(provider)
         if impl is None:
             return None
+
+        cache_key = (provider, candidate_id, duration_ms)
+        now = time.monotonic()
+        cached = self._candidate_cache.get(cache_key)
+        if cached is not None:
+            cached_at, cached_result = cached
+            if now - cached_at <= _PREVIEW_CACHE_TTL_SEC:
+                self._candidate_cache.move_to_end(cache_key)
+                return cached_result
+            self._candidate_cache.pop(cache_key, None)
+
         try:
             result = await asyncio.wait_for(
                 impl.fetch(client, candidate_id),
@@ -250,6 +291,10 @@ class LyricsService:
         if not result:
             return None
         result.parsed = normalize_lyrics(result.parsed, duration_ms=duration_ms)
+        self._candidate_cache[cache_key] = (time.monotonic(), result)
+        self._candidate_cache.move_to_end(cache_key)
+        while len(self._candidate_cache) > _PREVIEW_CACHE_MAX_ITEMS:
+            self._candidate_cache.popitem(last=False)
         return result
 
     async def preview_candidate(

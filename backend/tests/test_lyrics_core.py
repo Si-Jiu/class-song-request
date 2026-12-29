@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 from app.database import Database
 
@@ -45,6 +46,7 @@ from app.lyrics.providers.kugou import KugouProvider
 from app.lyrics.providers.netease import NeteaseProvider
 from app.lyrics.providers.qqmusic import QQMusicProvider
 from app.lyrics.service import LyricsService
+from app.lyrics import service as lyrics_service_module
 
 
 class CleanerTests(unittest.TestCase):
@@ -506,6 +508,103 @@ class LyricsServiceTests(unittest.TestCase):
         kept = self._run(svc.auto_match_and_save(song, respect_manual_override=True))
         self.assertEqual(kept["source"], "upload")
 
+    def test_preview_and_apply_reuse_cached_provider_fetch(self) -> None:
+        class CountingLrcProvider(_LrcProvider):
+            def __init__(self) -> None:
+                self.fetch_calls = 0
+
+            async def fetch(self, client, candidate_id: str, extra=None):
+                self.fetch_calls += 1
+                return await super().fetch(client, candidate_id, extra)
+
+        provider = CountingLrcProvider()
+        svc = LyricsService(
+            db=_FakeMemDB(),
+            events=_FakeEvents(),
+            providers=[provider],
+            client_factory=lambda: None,
+        )
+        song = {"id": 8, "title": "晴天", "artist": "周杰伦", "duration": 269, "url": "https://example.com/x"}
+        preview = self._run(
+            svc.preview_candidate(provider="lrclib", candidate_id="100", duration_ms=269000)
+        )
+        self.assertIsNotNone(preview)
+        saved = self._run(
+            svc.apply_candidate(
+                song, provider="lrclib", candidate_id="100", duration_ms=269000
+            )
+        )
+        self.assertIsNotNone(saved)
+        self.assertEqual(provider.fetch_calls, 1)
+
+    def test_preview_cache_expires_after_ttl(self) -> None:
+        class CountingLrcProvider(_LrcProvider):
+            def __init__(self) -> None:
+                self.fetch_calls = 0
+
+            async def fetch(self, client, candidate_id: str, extra=None):
+                self.fetch_calls += 1
+                return await super().fetch(client, candidate_id, extra)
+
+        provider = CountingLrcProvider()
+        svc = LyricsService(
+            db=_FakeMemDB(),
+            events=_FakeEvents(),
+            providers=[provider],
+            client_factory=lambda: None,
+        )
+        song = {"id": 9, "title": "晴天", "artist": "周杰伦", "duration": 269, "url": "https://example.com/y"}
+        clock = [100.0]
+        with mock.patch.object(lyrics_service_module.time, "monotonic", lambda: clock[0]):
+            self._run(svc.preview_candidate(provider="lrclib", candidate_id="100", duration_ms=269000))
+            self._run(svc.preview_candidate(provider="lrclib", candidate_id="100", duration_ms=269000))
+            self.assertEqual(provider.fetch_calls, 1)
+            clock[0] += 301.0
+            self._run(svc.apply_candidate(song, provider="lrclib", candidate_id="100", duration_ms=269000))
+            self.assertEqual(provider.fetch_calls, 2)
+
+    def test_shared_client_is_created_once_reused_and_closed(self) -> None:
+        class FakeClient:
+            def __init__(self) -> None:
+                self.closed = False
+                self.enters = 0
+
+            async def __aenter__(self):
+                self.enters += 1
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def aclose(self) -> None:
+                self.closed = True
+
+        created: list[FakeClient] = []
+
+        def factory():
+            client = FakeClient()
+            created.append(client)
+            return client
+
+        svc = LyricsService(
+            db=_FakeMemDB(),
+            events=_FakeEvents(),
+            providers=[_LrcProvider()],
+            client_factory=factory,
+        )
+        song = {"id": 10, "title": "晴天", "artist": "周杰伦", "duration": 269, "url": "https://example.com/z"}
+
+        async def run() -> None:
+            await svc.startup()
+            await svc.search_candidates(song)
+            await svc.search_candidates(song)
+            await svc.aclose()
+
+        self._run(run())
+        self.assertEqual(len(created), 1)
+        self.assertEqual(created[0].enters, 0)
+        self.assertTrue(created[0].closed)
+
 
 class DatabaseLyricsTests(unittest.TestCase):
     def test_song_lyrics_schema_left_join_and_cascade_delete(self) -> None:
@@ -572,6 +671,9 @@ class _FakeResp:
 
 
 class _FakeNeteaseClient:
+    def __init__(self) -> None:
+        self.get_calls = 0
+
     async def post(self, url: str, data=None, headers=None):
         return _FakeResp(
             200,
@@ -587,6 +689,7 @@ class _FakeNeteaseClient:
         )
 
     async def get(self, url: str, params=None, headers=None):
+        self.get_calls += 1
         sid = str((params or {}).get("id"))
         if sid == "101":
             return _FakeResp(200, {"yrc": {"lyric": "[1000,1000](1000,500,0)你(1500,500,0)好\n[2000,1000](2000,500,0)世(2500,500,0)界"}})
@@ -618,16 +721,14 @@ class LyricTypeDetectionTests(unittest.TestCase):
         self.assertFalse(parsed.is_syllable)
         self.assertEqual(parsed.lines[0].syllables, [])
 
-    def test_netease_search_probes_real_yrc_vs_lrc(self) -> None:
+    def test_netease_search_does_not_probe_each_candidate(self) -> None:
+        client = _FakeNeteaseClient()
         provider = NeteaseProvider()
-        cands = asyncio.run(provider.search(_FakeNeteaseClient(), "测试"))
-        by_id = {c.candidate_id: c for c in cands}
-        self.assertEqual(by_id["101"].lyric_type, "syllable")
-        self.assertTrue(by_id["101"].has_syllable_hint)
-        self.assertEqual(by_id["102"].lyric_type, "line")
-        self.assertFalse(by_id["102"].has_syllable_hint)
-        self.assertEqual(by_id["103"].lyric_type, "line")
-        self.assertFalse(by_id["103"].has_syllable_hint)
+        cands = asyncio.run(provider.search(client, "测试"))
+        self.assertEqual([c.candidate_id for c in cands], ["101", "102", "103"])
+        self.assertTrue(all(c.lyric_type == "unknown" for c in cands))
+        self.assertTrue(all(not c.has_syllable_hint for c in cands))
+        self.assertEqual(client.get_calls, 0)
 
     def test_kugou_search_respects_krctype(self) -> None:
         provider = KugouProvider()

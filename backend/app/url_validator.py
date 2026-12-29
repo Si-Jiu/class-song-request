@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 
 class URLValidationError(ValueError):
@@ -17,6 +17,51 @@ _BLOCKED_HOSTNAMES = {
     "ip6-loopback",
     "metadata.google.internal",
 }
+
+_TRACKING_QUERY_KEYS = {
+    "spm_id_from",
+    "from_source",
+    "vd_source",
+    "si",
+    "is_from_webapp",
+}
+_TRACKING_QUERY_PREFIXES = ("utm_", "share_")
+
+
+def _is_tracking_param(key: str) -> bool:
+    lowered = key.lower()
+    return lowered in _TRACKING_QUERY_KEYS or any(
+        lowered.startswith(prefix) for prefix in _TRACKING_QUERY_PREFIXES
+    )
+
+
+def _normalize_query(query: str) -> str:
+    """Drop tracking params and sort the remaining query parameters."""
+    if not query:
+        return ""
+    pairs = [
+        (key, value)
+        for key, value in parse_qsl(query, keep_blank_values=True)
+        if not _is_tracking_param(key)
+    ]
+    pairs.sort(key=lambda kv: (kv[0], kv[1]))
+    return urlencode(pairs, doseq=True)
+
+
+def _canonical_youtube_url(hostname: str, path: str, query: str) -> str | None:
+    """Canonicalize youtu.be / youtube / music.youtube links to one video URL."""
+    host = hostname[4:] if hostname.startswith("www.") else hostname
+    video_id = ""
+    if host == "youtu.be":
+        video_id = path.lstrip("/").split("/", 1)[0]
+    elif host in {"youtube.com", "m.youtube.com", "music.youtube.com"} and path.rstrip("/") == "/watch":
+        for key, value in parse_qsl(query, keep_blank_values=True):
+            if key == "v" and value:
+                video_id = value
+                break
+    if not video_id:
+        return None
+    return f"https://youtube.com/watch?{urlencode({'v': video_id})}"
 
 
 def _is_disallowed_ip(ip_str: str) -> bool:
@@ -130,7 +175,13 @@ def validate_media_url(raw_url: str, allow_private: bool = False) -> tuple[str, 
         clean_netloc = parts.netloc
 
     norm_path = parts.path.rstrip("/")
-    normalized_url = urlunsplit((scheme, norm_netloc, norm_path, parts.query, ""))
+    canonical_youtube = _canonical_youtube_url(hostname, parts.path, parts.query)
+    if canonical_youtube is not None:
+        normalized_url = canonical_youtube
+    else:
+        normalized_url = urlunsplit(
+            (scheme, norm_netloc, norm_path, _normalize_query(parts.query), "")
+        )
     rebuilt_clean = urlunsplit((scheme, clean_netloc, parts.path, parts.query, ""))
     platform = detect_platform(hostname)
     return rebuilt_clean, normalized_url, platform

@@ -61,6 +61,10 @@ class Database:
         self.db_path = Path(db_path)
         self._lock = threading.Lock()
         self._conn: sqlite3.Connection | None = None
+        self._read_local = threading.local()
+        self._read_lock = threading.Lock()
+        self._read_conns: list[sqlite3.Connection] = []
+        self._initialized = False
 
     def _get_conn(self) -> sqlite3.Connection:
         if self._conn is None:
@@ -77,11 +81,41 @@ class Database:
             self._conn = conn
         return self._conn
 
+    def _get_read_conn(self) -> sqlite3.Connection:
+        """Return a per-thread query-only connection to leverage WAL concurrent reads."""
+        conn = getattr(self._read_local, "conn", None)
+        if conn is not None:
+            return conn
+        if not self._initialized:
+            # Never open standalone read connections before schema initialization.
+            return self._get_conn()
+        conn = sqlite3.connect(
+            str(self.db_path),
+            timeout=15.0,
+            check_same_thread=False,
+        )
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only=ON;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        self._read_local.conn = conn
+        with self._read_lock:
+            self._read_conns.append(conn)
+        return conn
+
     def close(self) -> None:
         with self._lock:
             if self._conn is not None:
                 self._conn.close()
                 self._conn = None
+        with self._read_lock:
+            for conn in self._read_conns:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            self._read_conns.clear()
+        self._read_local = threading.local()
+        self._initialized = False
 
     def init_db(self) -> None:
         with self._lock:
@@ -145,6 +179,7 @@ class Database:
                     (key, value),
                 )
             conn.commit()
+            self._initialized = True
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -158,13 +193,12 @@ class Database:
         return data
 
     def get_settings(self) -> dict[str, str]:
-        with self._lock:
-            conn = self._get_conn()
-            rows = conn.execute("SELECT key, value FROM settings").fetchall()
-            result = dict(DEFAULT_SETTINGS)
-            for row in rows:
-                result[row["key"]] = row["value"]
-            return result
+        conn = self._get_read_conn()
+        rows = conn.execute("SELECT key, value FROM settings").fetchall()
+        result = dict(DEFAULT_SETTINGS)
+        for row in rows:
+            result[row["key"]] = row["value"]
+        return result
 
     def update_settings(self, updates: dict[str, str]) -> dict[str, str]:
         with self._lock:
@@ -229,25 +263,23 @@ class Database:
             return res
 
     def get_song(self, song_id: int) -> dict[str, Any] | None:
-        with self._lock:
-            conn = self._get_conn()
-            row = conn.execute(f"{_SONG_SELECT_WITH_LYRICS} WHERE sr.id = ?", (song_id,)).fetchone()
-            return self._row_to_dict(row)
+        conn = self._get_read_conn()
+        row = conn.execute(f"{_SONG_SELECT_WITH_LYRICS} WHERE sr.id = ?", (song_id,)).fetchone()
+        return self._row_to_dict(row)
 
     def find_active_duplicate(self, normalized_url: str) -> dict[str, Any] | None:
-        with self._lock:
-            conn = self._get_conn()
-            row = conn.execute(
-                """
-                SELECT * FROM song_requests
-                WHERE normalized_url = ?
-                  AND status IN ('pending', 'queued', 'downloading', 'completed')
-                ORDER BY id DESC
-                LIMIT 1
-                """,
-                (normalized_url,),
-            ).fetchone()
-            return self._row_to_dict(row)
+        conn = self._get_read_conn()
+        row = conn.execute(
+            """
+            SELECT * FROM song_requests
+            WHERE normalized_url = ?
+              AND status IN ('pending', 'queued', 'downloading', 'completed')
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (normalized_url,),
+        ).fetchone()
+        return self._row_to_dict(row)
 
     def list_songs(
         self,
@@ -257,77 +289,64 @@ class Database:
         limit: int = 100,
         offset: int = 0,
     ) -> dict[str, Any]:
-        with self._lock:
-            conn = self._get_conn()
+        conn = self._get_read_conn()
 
-            where_clauses: list[str] = []
-            params: list[Any] = []
+        where_clauses: list[str] = []
+        params: list[Any] = []
 
-            if status and status.strip().lower() != "all":
-                statuses = [s.strip().lower() for s in status.split(",") if s.strip()]
-                valid = [s for s in statuses if s in ALL_STATUSES]
-                if valid:
-                    placeholders = ",".join("?" for _ in valid)
-                    where_clauses.append(f"status IN ({placeholders})")
-                    params.extend(valid)
-                else:
-                    where_clauses.append("1 = 0")
+        if status and status.strip().lower() != "all":
+            statuses = [s.strip().lower() for s in status.split(",") if s.strip()]
+            valid = [s for s in statuses if s in ALL_STATUSES]
+            if valid:
+                placeholders = ",".join("?" for _ in valid)
+                where_clauses.append(f"sr.status IN ({placeholders})")
+                params.extend(valid)
+            else:
+                where_clauses.append("1 = 0")
 
-            if q and q.strip():
-                pattern = f"%{q.strip()}%"
-                where_clauses.append(
-                    "(title LIKE ? OR artist LIKE ? OR requester LIKE ? OR message LIKE ? OR platform LIKE ?)"
-                )
-                params.extend([pattern, pattern, pattern, pattern, pattern])
+        if q and q.strip():
+            pattern = f"%{q.strip()}%"
+            where_clauses.append(
+                "(sr.title LIKE ? OR sr.artist LIKE ? OR sr.requester LIKE ? OR sr.message LIKE ? OR sr.platform LIKE ?)"
+            )
+            params.extend([pattern, pattern, pattern, pattern, pattern])
 
-            where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+        where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
 
-            total_row = conn.execute(
-                f"SELECT COUNT(*) AS cnt FROM song_requests {where_sql}",
-                params,
-            ).fetchone()
-            total = int(total_row["cnt"]) if total_row else 0
+        total_row = conn.execute(
+            f"SELECT COUNT(*) AS cnt FROM song_requests sr {where_sql}",
+            params,
+        ).fetchone()
+        total = int(total_row["cnt"]) if total_row else 0
 
-            where_clauses_sr: list[str] = []
-            for clause in where_clauses:
-                if clause.startswith("status IN"):
-                    where_clauses_sr.append(clause.replace("status IN", "sr.status IN"))
-                elif clause.startswith("(title LIKE"):
-                    where_clauses_sr.append(
-                        "(sr.title LIKE ? OR sr.artist LIKE ? OR sr.requester LIKE ? OR sr.message LIKE ? OR sr.platform LIKE ?)"
-                    )
-                else:
-                    where_clauses_sr.append(clause)
-            where_sql_sr = f"WHERE {' AND '.join(where_clauses_sr)}" if where_clauses_sr else ""
+        rows = conn.execute(
+            f"""
+            {_SONG_SELECT_WITH_LYRICS}
+            {where_sql}
+            ORDER BY sr.id DESC
+            LIMIT ? OFFSET ?
+            """,
+            [*params, limit, offset],
+        ).fetchall()
 
-            rows = conn.execute(
-                f"""
-                {_SONG_SELECT_WITH_LYRICS}
-                {where_sql_sr}
-                ORDER BY sr.id DESC
-                LIMIT ? OFFSET ?
-                """,
-                [*params, limit, offset],
-            ).fetchall()
+        count_rows = conn.execute(
+            "SELECT status, COUNT(*) AS cnt FROM song_requests GROUP BY status"
+        ).fetchall()
+        counts = {s: 0 for s in ALL_STATUSES}
+        all_count = 0
+        for cr in count_rows:
+            st = cr["status"]
+            cnt = int(cr["cnt"])
+            all_count += cnt
+            if st in counts:
+                counts[st] = cnt
+        counts["all"] = all_count
 
-            count_rows = conn.execute(
-                "SELECT status, COUNT(*) AS cnt FROM song_requests GROUP BY status"
-            ).fetchall()
-            counts = {s: 0 for s in ALL_STATUSES}
-            all_count = 0
-            for cr in count_rows:
-                st = cr["status"]
-                cnt = int(cr["cnt"])
-                all_count += cnt
-                if st in counts:
-                    counts[st] = cnt
-            counts["all"] = all_count
-
-            return {
-                "items": [self._row_to_dict(r) for r in rows],
-                "total": total,
-                "counts": counts,
-            }
+        return {
+            "items": [self._row_to_dict(r) for r in rows],
+            "total": total,
+            "counts": counts,
+        }
 
     def update_song(self, song_id: int, **fields: Any) -> dict[str, Any] | None:
         if not fields:
@@ -407,10 +426,9 @@ class Database:
             return dict(row)
 
     def get_song_lyrics(self, song_id: int) -> dict[str, Any] | None:
-        with self._lock:
-            conn = self._get_conn()
-            row = conn.execute("SELECT * FROM song_lyrics WHERE song_id = ?", (song_id,)).fetchone()
-            return dict(row) if row is not None else None
+        conn = self._get_read_conn()
+        row = conn.execute("SELECT * FROM song_lyrics WHERE song_id = ?", (song_id,)).fetchone()
+        return dict(row) if row is not None else None
 
     def upsert_song_lyrics(self, song_id: int, **fields: Any) -> dict[str, Any]:
         allowed = {
